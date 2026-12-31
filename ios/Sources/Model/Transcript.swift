@@ -254,7 +254,10 @@ actor TranscriptBuilder {
             settleRunningSteps()
             hasTurnEnd = true
             switch data.reason.kind.string {
-            case "error": add(.notice(.error, data.reason.error.message.string ?? "The model returned an error."))
+            case "error": 
+                let message = data.reason.error.message.string ?? "The model returned an error."
+                let isModelMissing = ["UNKNOWN_MODEL", "NO_ADAPTER"].contains(data.reason.error.code.string)
+                add(.notice(.error, isModelMissing ? message + "\n\n" + String(localized: "Choose another model below, then try again.") : message))
             case "aborted", "interrupted": add(.notice(.info, "Stopped"))
             case "max-tokens": add(.notice(.info, "The answer reached the length limit."))
             case "blocked": add(.notice(.info, "The turn was blocked."))

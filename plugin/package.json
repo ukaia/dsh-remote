@@ -1,6 +1,6 @@
 {
   "name": "dsh-remote-bridge",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Pair the DSH Remote iOS app with this DeepSeek Harness over a private, encrypted connection.",
   "type": "module",
   "main": "./lib/index.js",
@@ -10,14 +10,27 @@
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json"
   },
-  "files": ["lib/*.js", "cordis.patch.yml", "README.md"],
-  "keywords": ["dsh-plugin", "dsh", "remote", "ios"],
+  "files": [
+    "lib/*.js",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "keywords": [
+    "dsh-plugin",
+    "dsh",
+    "remote",
+    "ios"
+  ],
   "license": "MIT",
   "private": true,
-  "engines": { "node": "^22.19.0 || >=24.0.0" },
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0"
+  },
   "dsh": {
     "manifestVersion": 1,
-    "bundle": { "patch": "./cordis.patch.yml" },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
     "client": {
       "platform": "web",
       "inject": [

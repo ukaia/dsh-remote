@@ -13,6 +13,8 @@ struct ModelsView: View {
         /// Where DSH looks up this provider's API key.
         var reference: String?
         var hasKey: Bool
+        /// Stored by DSH itself. A key from the Mac's environment can be replaced here but not removed.
+        var isRemovable: Bool
         var isWritable: Bool
     }
 
@@ -23,23 +25,37 @@ struct ModelsView: View {
             Section {
                 Picker("Default model", selection: Binding { session.defaultModel.map { ModelChoice(provider: $0.provider, model: $0.model) } } set: { setDefault($0) }) {
                     if session.defaultModel == nil { Text("None").tag(ModelChoice?.none) }
+                    if let missing = session.unlistedDefaultModel {
+                        Text("\(missing.model) (not listed)").tag(Optional(ModelChoice(provider: missing.provider, model: missing.model)))
+                    }
                     ForEach(session.modelGroups) { group in
                         Section(group.name) { ForEach(group.models) { Text($0.name).tag(Optional(ModelChoice(provider: group.id, model: $0.id))) } }
                     }
                 }
+                .pickerStyle(.navigationLink)
                 Picker("Default permissions", selection: Binding { session.defaultPermission ?? "" } set: { value in
                     runner.run { try await session.call("settings/update", ["ns": "permission", "patch": ["defaultPreset": JSON(value)]]) }
                 }) {
+                    if !session.permissionOptions.contains(where: { $0.id == session.defaultPermission }) {
+                        Text(session.defaultPermission ?? "None").tag(session.defaultPermission ?? "")
+                    }
                     ForEach(session.permissionOptions) { Text($0.name).tag($0.id) }
                 }
-            } header: { Text("New chats") } footer: { Text("Full access lets DSH run commands without asking you first.") }
+            } header: { Text("New chats") } footer: {
+                VStack(alignment: .leading, spacing: 6) {
+                    if let missing = session.unlistedDefaultModel {
+                        Text("DSH's model list doesn't include the default model, \(missing.model). Choose another one if new chats don't start.")
+                    }
+                    Text("Full access lets DSH run commands without asking you first.")
+                }
+            }
             if session.isOnline {
-                LoadingView(id: Key(local: revision, remote: session.settingsRevision, connection: session.connection.map(ObjectIdentifier.init))) { try await loadProviders() } content: { providers in
+                LoadingView(id: Key(local: revision, remote: session.settingsRevision, connection: session.connection.map(ObjectIdentifier.init)), isInList: true) { try await loadProviders() } content: { providers in
                     Section {
                         ForEach(providers) { provider in
                             Button { key = ""; editing = provider } label: {
                                 LabeledContent {
-                                    Text(provider.reference == nil ? "Account" : provider.hasKey ? "Key set" : "No key")
+                                    Text(provider.reference == nil ? "Account" : !provider.hasKey ? "No key" : provider.isRemovable ? "Key set" : "Key from your Mac")
                                 } label: { Text(provider.name).foregroundStyle(.primary) }
                             }
                             .disabled(provider.reference == nil || !provider.isWritable)
@@ -57,7 +73,7 @@ struct ModelsView: View {
             SecureField("Key", text: $key)
             Button("Cancel", role: .cancel) { key = "" }
             Button("Save") { save(provider) }.disabled(key.isEmpty)
-            if provider.hasKey, let reference = provider.reference {
+            if provider.isRemovable, let reference = provider.reference {
                 Button("Remove Key", role: .destructive) {
                     runner.run { try await session.call("credentials/unset", ["ref": JSON(reference)]); revision += 1 }
                 }
@@ -95,7 +111,7 @@ struct ModelsView: View {
         let states = try await session.call("credentials/describe", ["refs": .array(rows.compactMap { $0.2.map { JSON($0) } })])
         return rows.map { id, name, reference in
             let state = reference.map { states[$0] } ?? .null
-            return Provider(id: id, name: name, reference: reference, hasKey: state.configured.bool ?? false, isWritable: state.writable.bool ?? false)
+            return Provider(id: id, name: name, reference: reference, hasKey: state.configured.bool ?? false, isRemovable: state.source.string == "file", isWritable: state.writable.bool ?? false)
         }
     }
 }

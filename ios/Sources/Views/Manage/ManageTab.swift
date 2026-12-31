@@ -98,7 +98,7 @@ struct MacDetailsView: View {
                     .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL).onSubmit(save)
             }
             if session.isOnline {
-                LoadingView(id: revision) { try await session.call("bridge/status") } content: { status in
+                LoadingView(id: revision, isInList: true) { try await session.call("bridge/status") } content: { status in
                     Section("Paired devices") {
                         ForEach(devices(in: status)) { device in
                             HStack {

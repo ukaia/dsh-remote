@@ -1,4 +1,5 @@
 /** The parts of DSH's public Host services this plug-in uses, and the adapter over them. */
+import { AsyncLocalStorage } from 'node:async_hooks'
 
 export interface PeerScope {
   readonly principal: { readonly kind: string }
@@ -54,6 +55,19 @@ export interface HostGateway {
   call(endpoint: string, args: object, peer: PeerScope, signal: AbortSignal): Promise<unknown>
   stream(endpoint: string, args: object, uplink: AsyncIterable<unknown>, peer: PeerScope, signal: AbortSignal): Promise<AsyncIterable<unknown>>
   failure(error: unknown): RemoteFailure
+}
+
+/**
+ * Run `start` outside DSH's reload transaction.
+ *
+ * DSH applies a plug-in that is installed, updated, or switched on while it runs inside such a
+ * transaction, and marks it with an AsyncLocalStorage. Sockets and timers made there keep the mark
+ * for good, so DSH would refuse every settings change a phone sends: "HMR transactions cannot be nested".
+ * DSH leaves the mark the same way for its own file watchers, but offers plug-ins no public call for it.
+ */
+export function outsideReload<T>(ctx: Pick<HostContext, 'get'>, start: () => T): T {
+  const mark = (ctx.get?.('hmr') as { executing?: unknown } | undefined)?.executing
+  return mark instanceof AsyncLocalStorage ? mark.exit(start) : start()
 }
 
 /**

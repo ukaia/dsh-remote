@@ -187,10 +187,38 @@ Done.
     }
 }
 
+@Suite("Model list") struct ModelListTests {
+    private let groups = [ModelGroup(id: "router", name: "Router", models: [.init(id: "a", name: "A", efforts: [])])]
+
+    @Test func findsAModelOnlyUnderItsOwnProvider() {
+        #expect(groups.lists(ModelChoice(provider: "router", model: "a", effort: "high")))
+        #expect(!groups.lists(ModelChoice(provider: "router", model: "b")))
+        #expect(!groups.lists(ModelChoice(provider: "other", model: "a")))
+    }
+}
+
 @Suite("Settings") struct SettingsTests {
     @Test func namesFieldsForPeople() {
         #expect(SettingsGroup.title("maxOutputBytes") == "Max output bytes")
         #expect(SettingsGroup.title("time_zone") == "Time zone")
+    }
+
+    @Test func numbersKnowTheirLimits() throws {
+        let item: JSON = ["ns": "web", "autoGenerate": true, "schema": ["uid": 1, "refs": [
+            "1": ["type": "object", "dict": ["count": 2, "delay": 3, "size": 4]], "2": ["type": "number", "meta": ["step": 1, "min": 1, "max": 50]],
+            "3": ["type": "number", "meta": ["step": 1, "min": 1, "max": 2147483647]], "4": ["type": "number"],
+        ]]]
+        let fields = try #require(SettingsGroup(item)).fields
+        #expect(fields.map { $0.limits.map { String(localized: $0) } } == ["From 1 to 50", "1 or more", nil])
+        #expect(fields[0].kind == .number(whole: true, range: 1...50))
+    }
+
+    @Test func fieldsTheAppCannotEditSayWhy() throws {
+        let item: JSON = ["ns": "web", "autoGenerate": true, "value": ["on": true, "list": []], "secrets": [["path": ["key"], "set": true]], "schema": ["uid": 1, "refs": [
+            "1": ["type": "object", "dict": ["on": 2, "list": 3, "key": 4]], "2": ["type": "boolean"], "3": ["type": "array"], "4": ["type": "string"],
+        ]]]
+        let fields = try #require(SettingsGroup(item)).fields
+        #expect(fields.filter { $0.readOnlyReason != nil }.map(\.id).sorted() == ["key", "list"])
     }
 }
 

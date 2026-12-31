@@ -25,7 +25,9 @@ struct ServersView: View {
                     if let problem = server.problem { Text(problem).font(.footnote).foregroundStyle(.secondary).lineLimit(3) }
                 }
                 Spacer()
-                if server.isConfigured {
+                if !server.isConfigured {
+                    Text("Managed on your Mac").font(.footnote).foregroundStyle(.secondary)
+                } else {
                     Toggle("Enabled", isOn: Binding { server.state != "disabled" } set: { set(server, enabled: $0) }).labelsHidden()
                 }
             }
@@ -94,7 +96,7 @@ private struct AddServerView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section { TextField("Name", text: $name) }
+                Section { TextField("Name", text: $name) } footer: { Text("Up to 32 letters, numbers, hyphens, and underscores.") }
                 Section {
                     Picker("Type", selection: $isRemote) { Text("Runs on your Mac").tag(false); Text("Web address").tag(true) }
                     if isRemote {
@@ -116,7 +118,7 @@ private struct AddServerView: View {
     }
 
     private var isComplete: Bool {
-        !name.allSatisfy(\.isWhitespace) && (isRemote ? URL(string: url)?.scheme?.hasPrefix("http") == true : !command.allSatisfy(\.isWhitespace))
+        ServerName.isValid(name.trimmingCharacters(in: .whitespaces)) && (isRemote ? URL(string: url)?.scheme?.hasPrefix("http") == true : !command.allSatisfy(\.isWhitespace))
     }
 
     private func add() {
@@ -132,6 +134,11 @@ private struct AddServerView: View {
             dismiss()
         }
     }
+}
+
+/// The names DSH accepts for an MCP server.
+enum ServerName {
+    static func isValid(_ name: String) -> Bool { name.wholeMatch(of: /[A-Za-z0-9_-]{1,32}/) != nil }
 }
 
 /// Splits a command the way a shell does, honoring quotes.

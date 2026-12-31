@@ -50,6 +50,9 @@ final class ChatModel: Identifiable {
 
     @ObservationIgnored private let builder = TranscriptBuilder()
     @ObservationIgnored private var publishing: Task<Void, Never>?
+    private struct FollowKey: Equatable { var chatID: String?; var connection: ObjectIdentifier? }
+    @ObservationIgnored private var followed: FollowKey?
+    @ObservationIgnored private var following: Task<Void, Never>?
 
     init(session: MacSession, chatID: String?, projectID: String? = nil) {
         self.session = session
@@ -75,22 +78,35 @@ final class ChatModel: Identifiable {
 
     // MARK: Reading
 
-    /// Follows the chat until the task is cancelled or the connection ends.
-    func follow(_ connection: BridgeConnection, chatID: String) async {
-        do {
-            let stream = try await connection.open("session/follow", ["request": [
-                "address": ["kind": "session", "sessionId": JSON(chatID)],
-                "maxMessages": 200, "turnWindow": ["minMessages": 50, "minTurns": 2],
-                "assistantStream": true, "activate": true,
-            ]])
-            loadError = nil
-            for try await frame in stream.items {
-                if await builder.ingest(frame) { await publish() } else { publishSoon() }
+    /// Follows the chat over this connection for as long as the model lives. The model
+    /// owns this and not the screen: SwiftUI can skip a screen's `task` when a split
+    /// view shows a second chat, and that chat would stay silent.
+    func follow(_ connection: BridgeConnection?) {
+        let key = FollowKey(chatID: chatID, connection: connection.map(ObjectIdentifier.init))
+        guard key != followed else { return }
+        followed = key
+        following?.cancel()
+        guard let chatID, let connection else { return }
+        Task { await loadCommands() }
+        following = Task { [weak self, builder] in
+            do {
+                let stream = try await connection.open("session/follow", ["request": [
+                    "address": ["kind": "session", "sessionId": JSON(chatID)],
+                    "maxMessages": 200, "turnWindow": ["minMessages": 50, "minTurns": 2],
+                    "assistantStream": true, "activate": true,
+                ]])
+                self?.loadError = nil
+                for try await frame in stream.items {
+                    let isUrgent = await builder.ingest(frame)
+                    if isUrgent { await self?.publish() } else { self?.publishSoon() }
+                }
+            } catch is CancellationError {} catch {
+                if !Task.isCancelled, let self, connection === session.connection { loadError = error.localizedDescription }
             }
-        } catch is CancellationError {} catch {
-            if !Task.isCancelled, connection === session.connection { loadError = error.localizedDescription }
         }
     }
+
+    deinit { following?.cancel() }
 
     func loadCommands() async {
         guard let chatID, let list = try? await session.call("commands/list", ["agentId": JSON(chatID)]) else { return }
@@ -144,18 +160,30 @@ final class ChatModel: Identifiable {
 
     // MARK: Writing
 
+    private var lastSent: (String, [PromptAttachment])?
+
     /// Sends the draft. While a turn runs, `steer` puts it into that turn;
     /// otherwise it waits for the next one.
     func send(steer: Bool = false) async throws {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let files = attachments
         guard !text.isEmpty || !files.isEmpty, !isSending else { return }
+        draft = ""
+        attachments = []
+        do { try await deliver(text, files, steer: steer) } catch {
+            // Give the message back so nothing typed is lost.
+            if draft.isEmpty { draft = text }
+            if attachments.isEmpty { attachments = files }
+            throw error
+        }
+    }
+
+    private func deliver(_ text: String, _ files: [PromptAttachment], steer: Bool = false) async throws {
         isSending = true
         defer { isSending = false }
 
         let wasRunning = isRunning
-        draft = ""
-        attachments = []
+        lastSent = (text, files)
         var echo: ChatItem?
         if !wasRunning, !text.hasPrefix("/") {
             let item = ChatItem(id: "out.\(UUID())", date: .now, content: .prompt(text: text, images: [], files: files.map(\.name)))
@@ -184,10 +212,7 @@ final class ChatModel: Identifiable {
                 "clientTimeZone": JSON(TimeZone.current.identifier),
             ]], timeout: .seconds(120))
         } catch {
-            // Give the message back so nothing typed is lost.
             if let echo { outgoing.removeAll { $0.id == echo.id } }
-            if draft.isEmpty { draft = text }
-            if attachments.isEmpty { attachments = files }
             throw error
         }
     }
@@ -214,10 +239,33 @@ final class ChatModel: Identifiable {
 
     /// Tries again after a failed turn.
     func resume() async throws {
-        guard let chatID else { return }
-        try await session.call("session/prompt", ["request": [
-            "requestId": JSON(UUID().uuidString.lowercased()), "sessionId": JSON(chatID), "mode": "queue", "content": [],
-        ]])
+        guard let chatID, !isSending else { return }
+        do {
+            try await session.call("session/prompt", ["request": [
+                "requestId": JSON(UUID().uuidString.lowercased()), "sessionId": JSON(chatID), "mode": "queue", "content": [],
+            ]])
+        } catch BridgeError.remote("session/agent-busy", _) where !isRunning {
+            // The turn stopped before the model started, such as with a model DSH doesn't know,
+            // so there is nothing to continue. Send the message itself again.
+            guard let (text, files) = messageToRepeat else { throw BridgeError.failed(String(localized: "DSH can't continue this turn. Send your message again.")) }
+            outgoing = []
+            do { try await deliver(text, files) } catch {
+                if draft.isEmpty, attachments.isEmpty { draft = text; attachments = files }
+                throw error
+            }
+        }
+    }
+
+    /// The last message, when this app still has all of it.
+    private var messageToRepeat: (String, [PromptAttachment])? {
+        // DSH may not have recorded a message whose turn failed at once; its echo is then still here.
+        if !outgoing.isEmpty { return lastSent }
+        for item in items.reversed() {
+            guard case .prompt(let text, let images, let files) = item.content else { continue }
+            if let lastSent, lastSent.0 == text { return lastSent }
+            return images.isEmpty && files.isEmpty && !text.isEmpty ? (text, []) : nil
+        }
+        return nil
     }
 
     func run(command: String) async throws {

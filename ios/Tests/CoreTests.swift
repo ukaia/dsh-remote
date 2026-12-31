@@ -32,6 +32,24 @@ import Testing
     }
 }
 
+@Suite("Bridge errors") struct BridgeErrorTests {
+    @Test func explainsHowToGetPastAStuckReload() {
+        let stuck = BridgeError.remote(code: "gateway/internal", message: "HMR transactions cannot be nested")
+        #expect(stuck.errorDescription?.contains("reopen DSH") == true)
+        #expect(BridgeError.remote(code: "x", message: "No such model.").errorDescription == "No such model.")
+    }
+
+    @Test func plugInFailuresKeepTheReasonDSHGave() {
+        let result: JSON = ["application": "failed", "error": ["code": "operation-error", "diagnostic": "No space left"]]
+        #expect(throws: BridgeError.failed("No space left")) { try PluginChange.describe(result) }
+    }
+
+    @Test(arguments: [("files", true), ("my_server-2", true), ("my server", false), ("", false), (String(repeating: "a", count: 33), false)])
+    func acceptsTheServerNamesDSHAccepts(name: String, isValid: Bool) {
+        #expect(ServerName.isValid(name) == isValid)
+    }
+}
+
 @Suite("JSON") struct JSONTests {
     @Test func roundTrips() throws {
         let text = #"{"a":[1,2.5,true,null,"x"],"b":{"c":false}}"#

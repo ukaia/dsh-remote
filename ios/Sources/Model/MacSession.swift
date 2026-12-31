@@ -54,6 +54,12 @@ struct ModelGroup: Identifiable, Hashable, Sendable {
     var models: [Model]
 }
 
+extension [ModelGroup] {
+    func lists(_ choice: ModelChoice) -> Bool {
+        contains { $0.id == choice.provider && $0.models.contains { $0.id == choice.model } }
+    }
+}
+
 struct NamedOption: Identifiable, Hashable, Sendable {
     var id: String
     var name: String
@@ -517,6 +523,11 @@ final class MacSession: Identifiable {
     /// `~/Developer/App` instead of the whole path.
     func shortPath(_ path: String) -> String {
         !home.isEmpty && path.hasPrefix(home) ? "~" + path.dropFirst(home.count) : path
+    }
+
+    /// The default model when DSH's model list lacks it, for example after a provider's models changed.
+    var unlistedDefaultModel: ModelChoice? {
+        defaultModel.flatMap { modelGroups.lists($0) ? nil : $0 }
     }
 
     func modelName(_ choice: ModelChoice) -> String {

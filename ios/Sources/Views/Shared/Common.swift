@@ -114,7 +114,16 @@ struct MacMenu: View {
             }
             Button("Add a Mac", systemImage: "plus") { isAdding = true }
         } label: {
-            Label("Switch Mac", systemImage: current.isOnline ? "desktopcomputer" : "desktopcomputer.trianglebadge.exclamationmark")
+            Label {
+                Text("Switch Mac")
+            } icon: {
+                if current.isOnline {
+                    // The bar draws an image at its own size, whatever frame it has.
+                    Image(decorative: "NarwhalBar")
+                } else {
+                    Image(systemName: "desktopcomputer.trianglebadge.exclamationmark")
+                }
+            }
         }
         .sheet(isPresented: $isAdding) { AddMacView() }
     }
@@ -139,9 +148,26 @@ struct CopyButton: View {
     }
 }
 
+/// The narwhal from the app icon. It sits where DSH shows its whale (the welcome page, the top
+/// of the sidebar, the new chat title, and the working line) and takes the text color as DSH's does.
+/// Decoration only, so VoiceOver skips it.
+struct Narwhal: View {
+    @ScaledMetric private var width: CGFloat
+
+    init(width: CGFloat, relativeTo style: Font.TextStyle = .body) {
+        _width = ScaledMetric(wrappedValue: width, relativeTo: style)
+    }
+
+    var body: some View {
+        Image(decorative: "Narwhal").resizable().scaledToFit().frame(width: width)
+    }
+}
+
 /// A screen that loads something once, and again when `id` changes.
 struct LoadingView<Value, ID: Equatable, Content: View>: View {
     let id: ID
+    /// Part of a list, whose rows bring their own background.
+    var isInList = false
     let load: @MainActor () async throws -> Value
     @ViewBuilder let content: (Value) -> Content
     @State private var value: Value?
@@ -164,7 +190,7 @@ struct LoadingView<Value, ID: Equatable, Content: View>: View {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .background(Theme.canvas, ignoresSafeAreaEdges: .all)
+        .background(isInList ? .clear : Theme.canvas, ignoresSafeAreaEdges: .all)
         .task(id: Key(id: id, attempt: attempt)) {
             do { value = try await load(); error = nil } catch is CancellationError {} catch {
                 if !Task.isCancelled, value == nil { self.error = error.localizedDescription }

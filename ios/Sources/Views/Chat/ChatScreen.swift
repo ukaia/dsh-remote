@@ -25,12 +25,7 @@ struct ChatScreen: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ChatToolbar(chat: chat, runner: runner) }
             .toolbarVisibility(width == .compact ? .hidden : .automatic, for: .tabBar)
-            .task(id: FollowKey(chatID: chat.chatID, connection: session.connection.map(ObjectIdentifier.init))) {
-                guard let id = chat.chatID, let connection = session.connection else { return }
-                async let commands: Void = chat.loadCommands()
-                await chat.follow(connection, chatID: id)
-                await commands
-            }
+            .onChange(of: FollowKey(chatID: chat.chatID, connection: session.connection.map(ObjectIdentifier.init)), initial: true) { chat.follow(session.connection) }
             .onChange(of: chat.summary?.isUnread, initial: true) { if let summary = chat.summary { session.markRead(summary) } }
             .errorAlert(runner)
     }
@@ -105,12 +100,14 @@ struct TranscriptView: View {
             .overlay { EmptyTranscript(chat: chat) }
             // The first guess at the height of the rows can be short enough to fit, and
             // then the chat opens at its start. One jump, once they are measured.
-            .task(id: chat.hasLoaded) {
+            .onChange(of: chat.hasLoaded, initial: true) {
                 guard chat.hasLoaded else { return }
-                try? await Task.sleep(for: .milliseconds(30))
-                if isFollowing, !isAtBottom { proxy.scrollTo(Self.end, anchor: .bottom) }
-                try? await Task.sleep(for: .milliseconds(300))
-                hasOpened = true
+                Task {
+                    try? await Task.sleep(for: .milliseconds(30))
+                    if isFollowing, !isAtBottom { proxy.scrollTo(Self.end, anchor: .bottom) }
+                    try? await Task.sleep(for: .milliseconds(300))
+                    hasOpened = true
+                }
             }
             // Earlier messages go in above; the one that was first stays in view.
             .onChange(of: chat.items.first?.id) { old, _ in
@@ -129,17 +126,28 @@ private struct EmptyTranscript: View {
     let chat: ChatModel
     @Environment(MacSession.self) private var session
 
+    private var title: some View {
+        Text("What should DSH do?").font(.title2.weight(.medium)).multilineTextAlignment(.center)
+    }
+
     var body: some View {
         if let error = chat.loadError, chat.items.isEmpty {
             ContentUnavailableView("Couldn't open this chat", systemImage: "exclamationmark.bubble", description: Text(error))
         } else if !chat.hasLoaded {
             if session.isOnline { ProgressView() } else { ConnectionNotice().padding() }
         } else if chat.items.isEmpty, chat.live.isEmpty, chat.outgoing.isEmpty {
-            ContentUnavailableView {
-                Label("What should DSH do?", systemImage: "sparkles")
-            } description: {
-                if let directory = chat.directory { Text("Working in \(session.shortPath(directory))") }
+            VStack(spacing: 12) {
+                // Beside the title as in DSH, above it when the two do not fit on one line.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) { Narwhal(width: 40, relativeTo: .title2); title.lineLimit(1) }
+                    VStack(spacing: 12) { Narwhal(width: 56, relativeTo: .title2); title }
+                }
+                .foregroundStyle(Theme.label)
+                if let directory = chat.directory {
+                    Text("Working in \(session.shortPath(directory))").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                }
             }
+            .padding(24)
         }
     }
 }
@@ -175,10 +183,21 @@ private struct LiveTail: View {
 }
 
 private struct WorkingIndicator: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
-        Label("Working", systemImage: "ellipsis")
-            .symbolEffect(.variableColor.iterative, options: .repeat(.continuous))
-            .font(.subheadline).foregroundStyle(.secondary)
+        HStack(spacing: 6) {
+            if reduceMotion {
+                Narwhal(width: 22, relativeTo: .subheadline)
+            } else {
+                // Sways like a whale treading water, as DSH's does.
+                Narwhal(width: 22, relativeTo: .subheadline).phaseAnimator([-6.0, 5.0]) { whale, angle in
+                    whale.rotationEffect(.degrees(angle), anchor: .init(x: 0.5, y: 0.6)).offset(y: angle < 0 ? -1 : 1)
+                } animation: { _ in .easeInOut(duration: 0.9) }
+            }
+            Text("Working")
+        }
+        .font(.subheadline).foregroundStyle(.secondary)
     }
 }
 

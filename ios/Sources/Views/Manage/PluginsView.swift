@@ -11,6 +11,9 @@ struct PluginBundle: Identifiable, Hashable {
     var isRemovable: Bool
     var isLocked: Bool
     var isMissing: Bool
+
+    /// These run DSH without its window or connections, so turning one on stops DSH for this app.
+    var stopsDSH: Bool { !isEnabled && ["@deepseek-ai/dsh-acp-app", "@deepseek-ai/dsh-headless"].contains(name) }
 }
 
 struct PluginsView: View {
@@ -100,7 +103,7 @@ enum PluginChange {
     /// Turns DSH's change report into a sentence, or an error when nothing changed.
     static func describe(_ result: JSON, quiet: Bool = false) throws -> String? {
         switch result.application.string {
-        case "failed": throw BridgeError.failed(result.error.message.string ?? "DSH could not make this change.")
+        case "failed": throw BridgeError.failed(result.error.diagnostic.string ?? result.error.message.string ?? "DSH could not make this change.")
         case "cancelled": throw BridgeError.failed("The change was cancelled.")
         case "overridden": throw BridgeError.failed("Another setting on your Mac overrides this change.")
         case "restart-required": return String(localized: "Restart DSH on your Mac to finish.")
@@ -123,9 +126,10 @@ private struct PluginRow: View {
                 Text(bundle.title)
                 if !bundle.detail.isEmpty { Text(bundle.detail).font(.footnote).foregroundStyle(.secondary).lineLimit(3) }
                 if !bundle.version.isEmpty, bundle.isInstalled { Text(bundle.version).font(.caption).foregroundStyle(.tertiary) }
+                if bundle.stopsDSH { Text("Turning this on would stop DSH, so it can't be done here.").font(.footnote).foregroundStyle(.secondary) }
             }
         }
-        .disabled(bundle.isLocked || isBusy)
+        .disabled(bundle.isLocked || bundle.stopsDSH || isBusy)
     }
 }
 
@@ -208,6 +212,9 @@ private struct ModulesView: View {
         var problem: String?
     }
 
+    /// DSH allows turning these off, but then this app can't reach DSH to turn them on again.
+    private static let connecting: Set<String> = ["@deepseek-ai/dsh-typert-loader", "@deepseek-ai/dsh-web-app/startup", "dsh-remote-bridge"]
+
     var body: some View {
         LoadingView(id: revision) { try await load() } content: { modules in
             List(modules.filter { query.isEmpty || $0.title.localizedStandardContains(query) || $0.package.localizedStandardContains(query) }) { module in
@@ -216,9 +223,10 @@ private struct ModulesView: View {
                         Text(module.title)
                         Text(module.package).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                         if let problem = module.problem { Text(problem).font(.footnote).foregroundStyle(Theme.danger) }
+                        if module.isLocked { Text("DSH or this app needs it, so it can't be turned off here.").font(.footnote).foregroundStyle(.secondary) }
                     }
                 }
-                .disabled(module.isLocked || runner.isBusy || module.package.hasPrefix("dsh-remote-bridge"))
+                .disabled(module.isLocked || runner.isBusy)
             }
             .listCanvas()
         }
@@ -230,8 +238,9 @@ private struct ModulesView: View {
     private func load() async throws -> [Module] {
         try await session.call("pluginManager/listPlugins").array.compactMap { item in
             guard let id = item.entryId.string ?? item.patchId.string else { return nil }
-            return Module(id: id, title: item.meta.title.localized ?? id, package: item.moduleName.string ?? "", isEnabled: item.enabled.bool ?? false,
-                          isLocked: item.readOnlyReason.string != nil, problem: item.diagnostic.string)
+            let package = item.moduleName.string ?? ""
+            return Module(id: id, title: item.meta.title.localized ?? id, package: package, isEnabled: item.enabled.bool ?? false,
+                          isLocked: item.readOnlyReason.string != nil || Self.connecting.contains(package), problem: item.diagnostic.string)
         }
     }
 

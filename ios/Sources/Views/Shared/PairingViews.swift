@@ -9,9 +9,7 @@ struct WelcomeView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 28) {
-                Image(systemName: "macbook.and.iphone")
-                    .font(.system(size: 64, weight: .light)).foregroundStyle(Theme.label)
-                    .accessibilityHidden(true)
+                Narwhal(width: 120, relativeTo: .title).foregroundStyle(Theme.label)
                 VStack(spacing: 10) {
                     Text("DSH, in your pocket").font(.title.bold()).multilineTextAlignment(.center)
                     Text("Read chats, start work, and approve commands on your Mac.").foregroundStyle(.secondary).multilineTextAlignment(.center)

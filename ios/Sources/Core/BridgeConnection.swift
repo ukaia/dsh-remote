@@ -19,8 +19,11 @@ enum BridgeError: LocalizedError, Sendable, Equatable {
         case .denied(_, let message): message
         case .closed: "The connection to your Mac was lost."
         case .timedOut: "Your Mac took too long to answer."
-        case .remote(_, let message): message
-        case .failed(let message): message
+        // Plug-in 1.0.0 cannot change settings when it was installed while DSH was running.
+        case .remote(_, let message), .failed(let message):
+            message.contains("HMR transactions cannot be nested")
+                ? "DSH can't change settings until it restarts. Quit and reopen DSH on your Mac, then try again."
+                : message
         }
     }
 

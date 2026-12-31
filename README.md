@@ -24,14 +24,14 @@ This is an unofficial project. It is not made or endorsed by DeepSeek.
 
 ### 1. The plug-in, on your Mac
 
-Download `dsh-remote-bridge-1.0.0.tgz` from the latest release, then:
+Download `dsh-remote-bridge-1.0.1.tgz` from the latest release, then:
 
 ```sh
-dsh plugin --profile desktop add ./dsh-remote-bridge-1.0.0.tgz
+dsh plugin --profile desktop add ./dsh-remote-bridge-1.0.1.tgz
 ```
 
 DSH picks it up while running. If **Settings > iPhone Remote** does not appear,
-restart DSH. If macOS asks whether DSH may accept incoming connections, allow it.
+restart DSH. When you update the plug-in, restart DSH afterwards. If macOS asks whether DSH may accept incoming connections, allow it.
 
 ### 2. The app, on your iPhone or iPad
 

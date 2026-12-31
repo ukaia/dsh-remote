@@ -13,3 +13,5 @@ xcuserdata/
 *.mobileprovision
 *.p8
 *.p12
+relay/.wrangler/
+.dev.vars*
