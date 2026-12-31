@@ -1,0 +1,67 @@
+import CryptoKit
+import Foundation
+import Security
+
+/// One key per paired Mac, shared by the app and its notification extension.
+/// The Mac encrypts each alert with it, so nothing in between can read one.
+enum PushKeys {
+    /// The Keychain group both can open. Empty in unsigned builds, which get no alerts anyway.
+    private static var group: String? {
+        guard let prefix = Bundle.main.object(forInfoDictionaryKey: "AppIdentifierPrefix") as? String, !prefix.isEmpty,
+              let app = Bundle.main.object(forInfoDictionaryKey: "AppGroupBase") as? String else { return nil }
+        return prefix + app + ".push"
+    }
+
+    private static func query(_ host: String) -> [CFString: Any] {
+        var query: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: "dsh-remote.push", kSecAttrAccount: host]
+        if let group { query[kSecAttrAccessGroup] = group }
+        return query
+    }
+
+    static func load(_ host: String) -> Data? {
+        var request = query(host)
+        request[kSecReturnData] = true
+        var result: CFTypeRef?
+        return SecItemCopyMatching(request as CFDictionary, &result) == errSecSuccess ? result as? Data : nil
+    }
+
+    static func key(for host: String) -> Data? {
+        if let key = load(host) { return key }
+        let key = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
+        let attributes: [CFString: Any] = [kSecValueData: key, kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+        return SecItemAdd(query(host).merging(attributes) { $1 } as CFDictionary, nil) == errSecSuccess ? key : nil
+    }
+
+    static func remove(_ host: String) {
+        SecItemDelete(query(host) as CFDictionary)
+    }
+}
+
+/// What a Mac puts inside an alert.
+struct PushAlert: Decodable {
+    var title: String
+    var body: String
+    var chat: String
+    var host: String
+
+    enum CodingKeys: String, CodingKey {
+        case title = "t", body = "b", chat = "c", host = "h"
+    }
+
+    /// Opens an alert with whichever paired Mac's key fits it.
+    static func open(_ sealed: String) -> PushAlert? {
+        guard let data = Data(base64Encoded: sealed), let box = try? AES.GCM.SealedBox(combined: data) else { return nil }
+        let request: [CFString: Any] = [
+            kSecClass: kSecClassGenericPassword, kSecAttrService: "dsh-remote.push",
+            kSecMatchLimit: kSecMatchLimitAll, kSecReturnAttributes: true,
+        ]
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(request as CFDictionary, &result) == errSecSuccess, let items = result as? [[String: Any]] else { return nil }
+        for host in items.compactMap({ $0[kSecAttrAccount as String] as? String }) {
+            guard let key = PushKeys.load(host), let plain = try? AES.GCM.open(box, using: SymmetricKey(data: key)),
+                  let alert = try? JSONDecoder().decode(PushAlert.self, from: plain), alert.host == host else { continue }
+            return alert
+        }
+        return nil
+    }
+}

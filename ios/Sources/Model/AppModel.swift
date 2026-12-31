@@ -21,6 +21,33 @@ final class AppModel {
     private(set) var backedUp: [BackedUpMac] = []
     private(set) var isBackupOn = false
     var isOfferingBackup = false
+    /// A chat to open, from a tap on a notification.
+    var chatToShow: ChatToShow?
+    /// The chat on screen, so its own alerts stay quiet.
+    var visibleChat: String?
+
+    struct ChatToShow: Equatable {
+        var host: String
+        var chat: String
+    }
+
+    func show(chat: String, on host: String) {
+        guard sessions.contains(where: { $0.id == host }) else { return }
+        selectedID = host
+        chatToShow = ChatToShow(host: host, chat: chat)
+    }
+
+    func isShowing(chat: String?, on host: String?) -> Bool {
+        chat != nil && chat == visibleChat && host == selected?.id
+    }
+
+    /// Tells a Mac where this device's alerts go. Plug-ins before 1.0.4 don't know the call.
+    private func publishAlerts(to session: MacSession) {
+        Task {
+            guard session.isOnline, let request = await Notifications.shared.request(for: session.id) else { return }
+            _ = try? await session.call("bridge/push", request, timeout: .seconds(15))
+        }
+    }
 
     var selected: MacSession? { sessions.first { $0.id == selectedID } ?? sessions.first }
 
@@ -29,10 +56,16 @@ final class AppModel {
         selectedID = UserDefaults.standard.string(forKey: "selectedMac") ?? sessions.first?.id
         for session in sessions { session.start() }
         refreshBackup()
+        Notifications.shared.publish = { [weak self] in
+            guard let self else { return }
+            for session in sessions { publishAlerts(to: session) }
+        }
     }
 
     private func makeSession(_ mac: SavedMac) -> MacSession {
-        MacSession(mac: mac) { [weak self] _ in self?.save() }
+        let session = MacSession(mac: mac) { [weak self] _ in self?.save() }
+        session.onOnline = { [weak self] in self?.publishAlerts(to: $0) }
+        return session
     }
 
     private func save() {
@@ -130,6 +163,7 @@ final class AppModel {
         sessions.removeAll { $0.id == session.id }
         if selectedID == session.id { selectedID = sessions.first?.id }
         CloudBackup.remove(session.id)
+        PushKeys.remove(session.id)
         save()
         refreshBackup()
     }

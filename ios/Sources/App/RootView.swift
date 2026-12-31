@@ -27,6 +27,7 @@ struct RootView: View {
 struct MacView: View {
     let session: MacSession
     @State private var router = Router()
+    @Environment(AppModel.self) private var app
     @Environment(\.horizontalSizeClass) private var width
 
     var body: some View {
@@ -46,6 +47,14 @@ struct MacView: View {
         }
         // Over the chat the panel is a sheet, which should not follow to the next chat.
         .onChange(of: router.place) { if width == .compact { router.isShowingActivity = false } }
+        .onChange(of: router.openPlace, initial: true) {
+            if case .chat(.chat(let id)) = router.openPlace { app.visibleChat = id } else { app.visibleChat = nil }
+        }
+        .onChange(of: app.chatToShow, initial: true) {
+            guard let target = app.chatToShow, target.host == session.id else { return }
+            router.open(.chat(target.chat))
+            app.chatToShow = nil
+        }
         // Beside the list there is always a page.
         .onChange(of: width == .regular && router.place == nil, initial: true) { _, isEmpty in if isEmpty { router.goHome() } }
         .sheet(isPresented: $router.isShowingSettings) { SettingsSheet() }

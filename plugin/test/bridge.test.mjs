@@ -8,8 +8,8 @@ import WebSocket from 'ws'
 import { newKey, parseLink, Phone } from './phone.mjs'
 
 const directory = await mkdtemp(join(tmpdir(), 'bridge-test-'))
-await build({ stdin: { contents: "export * from './src/server.ts'; export * from './src/store.ts'; export * from './src/slim.ts'; export * from './src/dsh.ts'", resolveDir: '.', loader: 'ts' }, outfile: join(directory, 'b.mjs'), bundle: true, platform: 'node', format: 'esm', banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" } })
-const { BridgeServer, BridgeStore, createVersionCheck, feedVersion, isNewer, slimControl, slimFollow, slimList } = await import(join(directory, 'b.mjs'))
+await build({ stdin: { contents: "export * from './src/server.ts'; export * from './src/store.ts'; export * from './src/slim.ts'; export * from './src/dsh.ts'; export * from './src/push.ts'", resolveDir: '.', loader: 'ts' }, outfile: join(directory, 'b.mjs'), bundle: true, platform: 'node', format: 'esm', banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" } })
+const { BridgeServer, BridgeStore, createVersionCheck, feedVersion, isNewer, deliver, pushTarget, seal, watch, slimControl, slimFollow, slimList } = await import(join(directory, 'b.mjs'))
 
 const peers = []
 let aborted = 0
@@ -209,4 +209,47 @@ test('a device without a code gets in only after the owner approves it', async (
   await assert.rejects(refused, { code: 'bridge/denied' })
   assert.deepEqual((await paired.call('bridge/status')).requests, [])
   await paired.close()
+})
+
+test('alerts follow what a phone asked for and arrive unreadable to the relay', async () => {
+  const key = Buffer.alloc(32, 7).toString('base64')
+  assert.equal(pushTarget({}), undefined)
+  assert.equal(pushTarget({ relay: 'http://x.example', address: '1.a', key }), undefined)
+  const push = pushTarget({ relay: 'https://relay.example', address: '1.a', key, events: {} })
+  assert.deepEqual(push.events, { input: true, finished: false, schedule: true })
+  const { createDecipheriv } = await import('node:crypto')
+  const open = (text) => {
+    const data = Buffer.from(text, 'base64')
+    const cipher = createDecipheriv('aes-256-gcm', Buffer.from(key, 'base64'), data.subarray(0, 12))
+    cipher.setAuthTag(data.subarray(-16))
+    return Buffer.concat([cipher.update(data.subarray(12, -16)), cipher.final()]).toString()
+  }
+  assert.equal(open(seal('hello', key)), 'hello')
+  const sent = []
+  const removed = []
+  const store = { identity: { hostId: 'host' }, list: () => [{ id: 'a', push }, { id: 'b' }], setPush: id => removed.push(id) }
+  await deliver(store, 'Title', { kind: 'finished', session: 's1', body: 'Finished.' }, async () => new Response(''))
+  await deliver(store, 'Title', { kind: 'input', session: 's1', body: 'Needs you.' }, async (url, init) => {
+    sent.push([String(url), JSON.parse(init.body)])
+    return new Response('', { status: 410 })
+  })
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0][0], 'https://relay.example/v1/push')
+  assert.deepEqual(JSON.parse(open(sent[0][1].alert)), { t: 'Title', b: 'Needs you.', c: 's1', h: 'host' })
+  assert.deepEqual(removed, ['a'])
+
+  const listeners = {}
+  const alerts = []
+  let clock = 0
+  watch({ on: (name, listener) => { listeners[name] = listener } }, alert => alerts.push(alert), () => clock)
+  const session = { id: 's2' }
+  assert.equal(listeners['approval/request']({ agent: { session }, toolName: 'bash' }, () => 'passed on'), 'passed on')
+  listeners['session/event'](session, { type: 'turn/start' })
+  listeners['session/event'](session, { type: 'turn/end', data: { reason: { kind: 'done' } } })
+  listeners['session/event'](session, { type: 'turn/start' })
+  clock = 60_000
+  listeners['session/event'](session, { type: 'turn/end', data: {} })
+  listeners['session/event'](session, { type: 'user/message', data: { source: { kind: 'schedule' } } })
+  listeners['session/event'](session, { type: 'turn/end', data: {} })
+  assert.deepEqual(alerts.map(alert => alert.kind), ['input', 'finished', 'schedule'])
 })

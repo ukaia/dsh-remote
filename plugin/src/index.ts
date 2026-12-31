@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { createGateway, outsideReload, type HostContext, type RpcHandler } from './host.ts'
 import { BridgeServer } from './server.ts'
 import { BridgeStore } from './store.ts'
+import { watch } from './push.ts'
 
 export const name = 'remote-bridge'
 export const inject = ['connection', 'typertGateway']
@@ -23,6 +24,7 @@ export function apply(ctx: HostContext, config: Config = {}): void {
     log: message => { ctx.logger?.info(`remote-bridge: ${message}`) },
   }))
   ctx.effect(() => () => server.close(), 'remote-bridge: phone listener')
+  watch(ctx, alert => { void server.alert(alert).catch(() => {}) })
 
   const handler: RpcHandler = async (endpoint, payload, _signal, peer) => {
     if (peer.principal.kind !== 'owner') {

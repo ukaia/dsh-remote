@@ -2,5 +2,8 @@
 // Git ignores. Copy Config/Local.example.xcconfig to start.
 APP_BUNDLE_ID = com.example.dshremote
 DEVELOPMENT_TEAM =
+// The notification relay (see relay/README.md). Empty turns notifications off.
+// Write // as /$()/ here, or it reads as a comment.
+PUSH_RELAY_URL =
 
 #include? "Local.xcconfig"

@@ -130,6 +130,8 @@ final class MacSession: Identifiable {
     @ObservationIgnored private var arranging = false
     @ObservationIgnored private var listReceived = false
     @ObservationIgnored private let onChange: (SavedMac) -> Void
+    /// Run each time the connection comes up.
+    @ObservationIgnored var onOnline: (MacSession) -> Void = { _ in }
 
     init(mac: SavedMac, onChange: @escaping (SavedMac) -> Void) {
         id = mac.id
@@ -191,6 +193,7 @@ final class MacSession: Identifiable {
                 connection = link
                 status = .online
                 delay = 0.5
+                onOnline(self)
                 await serve(link)
                 if Task.isCancelled { return }
                 connection = nil

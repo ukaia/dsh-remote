@@ -71,3 +71,13 @@ streams, and adds:
 | `bridge/diff {session,seq,index}` | One changed file, as diff hunks |
 | `bridge/dshVersion` | `{installed, latest, newer, installedTested, latestTested}` |
 | `bridge/approve {id}`, `bridge/deny {id}` | Answer a device that is waiting to be let in |
+| `bridge/push {relay,address,key,events}` | Where this phone's alerts go; `{}` turns them off |
+
+## Alerts
+
+A phone registers with the relay (`relay/`) and gives each Mac the sealed
+address it got back, a random 32-byte key, and which of `input`, `finished` and
+`schedule` it wants. The Mac posts `{address, alert, collapse}` to
+`<relay>/v1/push`, where `alert` is base64 AES-256-GCM (nonce, ciphertext, tag)
+of `{"t": title, "b": body, "c": chat id, "h": host id}`. The app's notification
+extension decrypts it on the device.

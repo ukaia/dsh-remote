@@ -5,6 +5,14 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { createTlsIdentity, fingerprint, type TlsIdentity } from './x509.ts'
 
+/** Where one phone's alerts go, and the key only it and this Mac have. */
+export interface PushTarget {
+  readonly relay: string
+  readonly address: string
+  readonly key: string
+  readonly events: { readonly input: boolean; readonly finished: boolean; readonly schedule: boolean }
+}
+
 export interface PairedDevice {
   readonly id: string
   /** Base64 SPKI of the phone's P-256 signing key. The private half never leaves the phone. */
@@ -13,6 +21,7 @@ export interface PairedDevice {
   model: string
   readonly pairedAt: number
   lastSeenAt: number
+  push?: PushTarget
 }
 
 interface Identity extends TlsIdentity {
@@ -58,6 +67,14 @@ export class BridgeStore {
     const device = this.devices.get(id)
     if (device === undefined) return
     Object.assign(device, changes, { lastSeenAt: Date.now() })
+    this.save()
+  }
+
+  setPush(id: string, push: PushTarget | undefined): void {
+    const device = this.devices.get(id)
+    if (device === undefined) return
+    if (push === undefined) delete device.push
+    else device.push = push
     this.save()
   }
 

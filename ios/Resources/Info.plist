@@ -2,6 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>AppGroupBase</key>
+	<string>$(APP_BUNDLE_ID)</string>
+	<key>AppIdentifierPrefix</key>
+	<string>$(AppIdentifierPrefix)</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
@@ -37,6 +41,8 @@
 	<string>The camera scans the pairing code that DSH shows on your Mac.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>DSH Remote connects directly to DSH on your Mac over your network.</string>
+	<key>PushRelayURL</key>
+	<string>$(PUSH_RELAY_URL)</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

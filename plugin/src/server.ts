@@ -10,6 +10,7 @@ import { WebSocketServer, type WebSocket } from 'ws'
 import { createDirectory, listDirectories } from './directories.ts'
 import { createVersionCheck } from './dsh.ts'
 import { HostError, type HostGateway } from './host.ts'
+import { chatOf, deliver, pushTarget, type Alert } from './push.ts'
 import { PhoneSession, sameSecret, type AskingDevice } from './session.ts'
 import type { BridgeStore } from './store.ts'
 
@@ -117,7 +118,7 @@ export class BridgeServer {
       fingerprint: this.store.fingerprint,
       invited: this.currentInvitation() !== undefined,
       requests: this.requests(),
-      devices: this.store.list().map(({ publicKey: _key, ...device }) => ({ ...device, online: online.has(device.id) })),
+      devices: this.store.list().map(({ publicKey: _key, push: _push, ...device }) => ({ ...device, online: online.has(device.id) })),
     }
   }
 
@@ -158,6 +159,15 @@ export class BridgeServer {
     this.stopWaiting(id)
     entry.session.end('bridge/denied', 'This device was not approved.')
     return true
+  }
+
+  /** Tell phones that asked to hear about this. */
+  async alert(alert: Alert): Promise<void> {
+    if (!this.store.list().some(device => device.push?.events[alert.kind])) return
+    const chat = await chatOf(this.gateway, alert.session)
+    // A helper finishing is part of its chat's work; only the chat itself is announced.
+    if (chat.isSubagent && alert.kind !== 'input') return
+    await deliver(this.store, chat.title, { ...alert, session: chat.id })
   }
 
   private hold(session: PhoneSession, device: AskingDevice): boolean {
@@ -293,6 +303,10 @@ export class BridgeServer {
       case 'bridge/createDirectory': return createDirectory(args.path, args.name)
       case 'bridge/diff': return this.diff(args)
       case 'bridge/dshVersion': return this.dshVersion()
+      case 'bridge/push': {
+        this.store.setPush(deviceId, pushTarget(args))
+        return { on: this.store.get(deviceId)?.push !== undefined }
+      }
       default: throw new HostError({ code: 'bridge/unsupported', message: `Unknown bridge call ${endpoint}.` })
     }
   }

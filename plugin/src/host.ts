@@ -29,6 +29,7 @@ export interface HostContext {
     }
   }
   get?(name: string): unknown
+  on?(name: string, listener: (...args: never[]) => unknown, options?: { prepend?: boolean }): unknown
   readonly logger?: { info(...args: unknown[]): void; warn(...args: unknown[]): void }
   inject(services: string[], callback: (ctx: HostContext) => void): void
   effect(callback: () => (() => unknown) | undefined, label?: string): unknown

@@ -1,0 +1,35 @@
+name = "dsh-remote-relay"
+main = "src/index.js"
+compatibility_date = "2026-10-01"
+workers_dev = true
+preview_urls = false
+
+# The relay keeps no logs. Leave this off: request logs would tie IP addresses to alert times.
+[observability]
+enabled = false
+
+[[durable_objects.bindings]]
+name = "SIGNER"
+class_name = "Signer"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Signer"]
+
+# Per address: far above what one person's chats produce, far below what a flood needs.
+[[ratelimits]]
+name = "PUSH_LIMIT"
+namespace_id = "1001"
+simple = { limit = 30, period = 60 }
+
+[[ratelimits]]
+name = "REGISTER_LIMIT"
+namespace_id = "1002"
+simple = { limit = 10, period = 60 }
+
+# Secrets, set with `wrangler secret put`, never written here:
+#   APNS_KEY       the .p8 push key, limited to this app
+#   APNS_KEY_ID    its key id
+#   APNS_TEAM_ID   the Apple team id
+#   APNS_TOPIC     the app's bundle id
+#   ADDRESS_KEY    32 random bytes, base64 (openssl rand -base64 32)

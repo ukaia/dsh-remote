@@ -24,7 +24,17 @@ targets:
     platform: iOS
     sources:
       - Sources
+      - Shared
       - Resources
+    dependencies:
+      - target: DSHRemoteNotifications
+    entitlements:
+      path: Config/App.entitlements
+      properties:
+        aps-environment: development
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)$(APP_BUNDLE_ID)
+          - $(AppIdentifierPrefix)$(APP_BUNDLE_ID).push
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID)
@@ -38,6 +48,9 @@ targets:
       path: Resources/Info.plist
       properties:
         CFBundleDisplayName: DSH Remote
+        PushRelayURL: $(PUSH_RELAY_URL)
+        AppIdentifierPrefix: $(AppIdentifierPrefix)
+        AppGroupBase: $(APP_BUNDLE_ID)
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen:
@@ -52,6 +65,33 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: $(PRODUCT_BUNDLE_IDENTIFIER).pair
             CFBundleURLSchemes: [dshremote]
+  DSHRemoteNotifications:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Notifications
+      - Shared
+      - path: Resources/PrivacyInfo.xcprivacy
+    entitlements:
+      path: Config/Notifications.entitlements
+      properties:
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)$(APP_BUNDLE_ID).push
+    info:
+      path: Notifications/Info.plist
+      properties:
+        CFBundleDisplayName: DSH Remote
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        AppIdentifierPrefix: $(AppIdentifierPrefix)
+        AppGroupBase: $(APP_BUNDLE_ID)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID).notifications
+        SKIP_INSTALL: YES
   DSHRemoteTests:
     type: bundle.unit-test
     platform: iOS

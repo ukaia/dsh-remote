@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum SettingsPage: String, Hashable, CaseIterable, Identifiable {
-    case plugins, servers, schedules, models, settings, mac
+    case plugins, servers, schedules, models, settings, mac, notifications
     var id: String { rawValue }
 
     var title: LocalizedStringResource {
@@ -12,6 +12,7 @@ enum SettingsPage: String, Hashable, CaseIterable, Identifiable {
         case .models: "Models and Keys"
         case .settings: "DSH Settings"
         case .mac: "This Mac"
+        case .notifications: "Notifications"
         }
     }
 
@@ -23,6 +24,7 @@ enum SettingsPage: String, Hashable, CaseIterable, Identifiable {
         case .models: "cpu"
         case .settings: "gearshape"
         case .mac: "desktopcomputer"
+        case .notifications: "bell"
         }
     }
 }
@@ -46,6 +48,7 @@ struct SettingsSheet: View {
                 if !session.isOnline { Section { ConnectionNotice() } }
                 Section("DSH") { rows([.models, .settings]) }
                 Section("Tools") { rows([.plugins, .servers, .schedules]) }
+                if Notifications.shared.isAvailable { Section("This device") { rows([.notifications]) } }
                 Section { rows([.mac]) } header: { Text("Connection") } footer: { if !session.version.isEmpty { Text("Plug-in \(session.version)") } }
             }
             .listCanvas()
@@ -75,6 +78,7 @@ private struct SettingsDetail: View {
             case .models: ModelsView()
             case .settings: SettingsListView()
             case .mac: MacDetailsView()
+            case .notifications: NotificationsView()
             }
         }
         .navigationTitle(Text(page.title)).navigationBarTitleDisplayMode(.inline)
