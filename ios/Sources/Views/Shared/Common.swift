@@ -164,6 +164,7 @@ struct LoadingView<Value, ID: Equatable, Content: View>: View {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .background(Theme.canvas, ignoresSafeAreaEdges: .all)
         .task(id: Key(id: id, attempt: attempt)) {
             do { value = try await load(); error = nil } catch is CancellationError {} catch {
                 if !Task.isCancelled, value == nil { self.error = error.localizedDescription }

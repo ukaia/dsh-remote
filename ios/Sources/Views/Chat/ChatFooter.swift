@@ -236,8 +236,22 @@ private struct QueueView: View {
     let runner: ActionRunner
     @State private var editing: QueuedPrompt?
     @State private var text = ""
+    /// Three and a half rows, so it shows that there is more to scroll to.
+    @ScaledMetric(relativeTo: .subheadline) private var scrollHeight = 140
 
     var body: some View {
+        Group {
+            if queue.count > 3 { ScrollView { rows }.frame(height: scrollHeight) } else { rows }
+        }
+        .padding(.vertical, 4).floatingCard(cornerRadius: Theme.Radius.extraLarge)
+        .alert("Edit Message", isPresented: Binding { editing != nil } set: { if !$0 { editing = nil } }) {
+            TextField("Message", text: $text)
+            Button("Cancel", role: .cancel) {}
+            Button("Save") { if let editing { update(editing, ["kind": "edit", "content": [["type": "text", "text": JSON(text)]]]) } }
+        }
+    }
+
+    private var rows: some View {
         VStack(spacing: 0) {
             ForEach(queue) { prompt in
                 HStack {
@@ -253,12 +267,6 @@ private struct QueueView: View {
                 }
                 .font(.subheadline).padding(.horizontal, 14).padding(.vertical, 4)
             }
-        }
-        .padding(.vertical, 4).floatingCard(cornerRadius: Theme.Radius.extraLarge)
-        .alert("Edit Message", isPresented: Binding { editing != nil } set: { if !$0 { editing = nil } }) {
-            TextField("Message", text: $text)
-            Button("Cancel", role: .cancel) {}
-            Button("Save") { if let editing { update(editing, ["kind": "edit", "content": [["type": "text", "text": JSON(text)]]]) } }
         }
     }
 

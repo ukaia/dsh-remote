@@ -49,10 +49,12 @@ struct TranscriptView: View {
     @State private var isAtBottom = true
     /// New text keeps the end in view until the person scrolls away from it.
     @State private var isFollowing = true
+    /// Set once the chat has settled at its end.
+    @State private var hasOpened = false
 
-    private static func isAtEnd(_ geometry: ScrollGeometry) -> Bool {
+    private static func isAtEnd(_ geometry: ScrollGeometry, within distance: CGFloat = 60) -> Bool {
         // The container size already leaves out the bars and the composer.
-        geometry.contentOffset.y + geometry.contentInsets.top + geometry.containerSize.height >= geometry.contentSize.height - 60
+        geometry.contentOffset.y + geometry.contentInsets.top + geometry.containerSize.height >= geometry.contentSize.height - distance
     }
 
     /// Marks the end of the chat, so jumps land there whatever the rows above measure.
@@ -62,7 +64,7 @@ struct TranscriptView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
-                    if chat.hasMore { EarlierButton(chat: chat, proxy: proxy, isFollowing: $isFollowing) }
+                    if chat.hasMore { EarlierButton(chat: chat, isFollowing: $isFollowing) }
                     ForEach(chat.items) { item in ChatItemView(item: item, chat: chat, runner: runner) }
                     LiveTail(chat: chat, runner: runner)
                 }
@@ -80,7 +82,11 @@ struct TranscriptView: View {
             .defaultScrollAnchor(isFollowing ? .bottom : .top, for: .sizeChanges)
             .defaultScrollAnchor(.top, for: .alignment)
             .scrollDismissesKeyboard(.interactively)
-            .onScrollGeometryChange(for: Bool.self, of: Self.isAtEnd) { _, atBottom in isAtBottom = atBottom }
+            .onScrollGeometryChange(for: Bool.self, of: { Self.isAtEnd($0) }) { _, atBottom in isAtBottom = atBottom }
+            // A tap on the status bar leaves the end without a drag or a scroll phase.
+            .onScrollGeometryChange(for: Bool.self, of: { Self.isAtEnd($0, within: $0.containerSize.height) }) { _, isNear in
+                if !isNear, hasOpened { isFollowing = false }
+            }
             .onScrollPhaseChange { old, new, context in
                 if new == .interacting { isFollowing = false }
                 if new == .idle, old != .idle, old != .animating { isFollowing = Self.isAtEnd(context.geometry) }
@@ -103,6 +109,12 @@ struct TranscriptView: View {
                 guard chat.hasLoaded else { return }
                 try? await Task.sleep(for: .milliseconds(30))
                 if isFollowing, !isAtBottom { proxy.scrollTo(Self.end, anchor: .bottom) }
+                try? await Task.sleep(for: .milliseconds(300))
+                hasOpened = true
+            }
+            // Earlier messages go in above; the one that was first stays in view.
+            .onChange(of: chat.items.first?.id) { old, _ in
+                if !isFollowing, let old { proxy.scrollTo(old, anchor: .top) }
             }
             .onChange(of: chat.outgoing.count) { old, new in
                 guard new > old else { return }
@@ -134,17 +146,12 @@ private struct EmptyTranscript: View {
 
 private struct EarlierButton: View {
     let chat: ChatModel
-    let proxy: ScrollViewProxy
     @Binding var isFollowing: Bool
 
     var body: some View {
         Button {
-            let first = chat.items.first?.id
             isFollowing = false
-            Task {
-                await chat.loadOlder()
-                if let first { proxy.scrollTo(first, anchor: .top) }
-            }
+            Task { await chat.loadOlder() }
         } label: {
             if chat.isLoadingOlder { ProgressView() } else { Label("Earlier Messages", systemImage: "arrow.up") }
         }

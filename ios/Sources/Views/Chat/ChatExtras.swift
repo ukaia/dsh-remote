@@ -207,7 +207,7 @@ struct FileListView: View {
             }
         }
         .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $query, prompt: "Search in \(title)")
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search in \(title)")
         .textInputAutocapitalization(.never).autocorrectionDisabled()
         .task(id: query) { await search() }
     }
@@ -246,7 +246,7 @@ private struct FilePreview: View {
 
     var body: some View {
         LoadingView(id: entry.path) { try await load() } content: { preview in
-            switch preview {
+            Group { switch preview {
             case .text(let text, let isWhole):
                 ScrollView([.vertical, .horizontal]) {
                     VStack(alignment: .leading) {
@@ -258,7 +258,8 @@ private struct FilePreview: View {
                 .toolbar { ToolbarItem { ShareLink(item: text) } }
             case .markdown(let blocks): ScrollView { MarkdownView(blocks: blocks).padding().frame(maxWidth: .infinity, alignment: .leading) }
             case .image(let image): ScrollView { Image(uiImage: image).resizable().scaledToFit().padding() }
-            }
+            } }
+            .background(Theme.base, ignoresSafeAreaEdges: .all)
         }
         .navigationTitle(entry.name).navigationBarTitleDisplayMode(.inline)
     }
