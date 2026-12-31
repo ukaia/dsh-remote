@@ -25,9 +25,10 @@ struct ChatScreen: View {
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .principal) { ChatTitle(title: title, project: project, isBesideList: isSplit) }
+                ToolbarItem(placement: .principal) { ChatTitle(title: title, project: project, isHidden: isSplit || router.isHome) }
                 ChatToolbar(chat: chat, runner: runner, isInProject: project != nil)
             }
+            .listButton(isShown: router.isHome)
             .inspector(isPresented: showsActivity(beside: true)) {
                 // A hidden panel would still add its close button to the chat's bar.
                 Group { if router.isShowingActivity, isSplit { ActivityPanel(chat: chat, project: project) } }
@@ -59,10 +60,10 @@ struct ChatScreen: View {
 private struct ChatTitle: View {
     let title: String
     let project: Project?
-    let isBesideList: Bool
+    let isHidden: Bool
 
     var body: some View {
-        if let project { TitlePill(title: project.title, subtitle: title, projectID: project.id) } else if !isBesideList { TitlePill(title: title) } else { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) }
+        if let project { TitlePill(title: project.title, subtitle: title, projectID: project.id) } else if !isHidden { TitlePill(title: title) } else { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) }
     }
 }
 
@@ -206,8 +207,19 @@ private struct EmptyTranscript: View {
     let chat: ChatModel
     @Environment(MacSession.self) private var session
 
+    @Environment(Router.self) private var router
+
+    private var greeting: LocalizedStringKey {
+        guard router.isHome else { return "What should DSH do?" }
+        return switch Calendar.current.component(.hour, from: .now) {
+        case 5..<12: "Good morning"
+        case 12..<18: "Good afternoon"
+        default: "Good evening"
+        }
+    }
+
     private var title: some View {
-        Text("What should DSH do?").font(.title2.weight(.medium)).multilineTextAlignment(.center)
+        Text(greeting).font(.title2.weight(.medium)).multilineTextAlignment(.center)
     }
 
     var body: some View {
@@ -217,20 +229,39 @@ private struct EmptyTranscript: View {
             if session.isOnline { ProgressView() } else { ConnectionNotice().padding() }
         } else if chat.items.isEmpty, chat.live.isEmpty, chat.outgoing.isEmpty {
             VStack(spacing: 12) {
-                // Beside the title as in DSH, above it when the two do not fit on one line.
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 10) { Narwhal(width: 40, relativeTo: .title2); title.lineLimit(1) }
-                    VStack(spacing: 12) { Narwhal(width: 56, relativeTo: .title2); title }
-                }
-                .foregroundStyle(Theme.label)
-                if let directory = chat.directory {
-                    let name = session.projects.first { $0.path == directory }?.title ?? (directory as NSString).lastPathComponent
-                    Text("Working in \(name)").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                }
+                VStack(spacing: 12) { Narwhal(width: 56, relativeTo: .title2); title }.foregroundStyle(Theme.label)
+                if chat.chatID == nil { ProjectChoice(chat: chat) }
             }
             .padding(24)
         }
     }
+}
+
+/// Which project a new chat starts in, or none.
+private struct ProjectChoice: View {
+    @Bindable var chat: ChatModel
+    @Environment(MacSession.self) private var session
+
+    var body: some View {
+        if !session.projects.isEmpty {
+            Menu {
+                Picker("Project", selection: $chat.projectID) {
+                    Label("No Project", systemImage: "bubble.left").tag(String?.none)
+                    ForEach(session.projects) { project in Label(project.title, systemImage: "folder").tag(String?.some(project.id)) }
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    if let project { ProjectIcon(projectID: project.id); Text(project.title).lineLimit(1) } else { Image(systemName: "folder"); Text("No Project") }
+                    Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold))
+                }
+                .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                .padding(.horizontal, 14).frame(minHeight: 44).contentShape(.capsule)
+            }
+            .buttonStyle(.plain).accessibilityLabel(Text("Project: \(project?.title ?? String(localized: "No Project"))"))
+        }
+    }
+
+    private var project: Project? { session.projects.first { $0.id == chat.projectID } }
 }
 
 private struct EarlierButton: View {

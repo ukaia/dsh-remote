@@ -12,6 +12,8 @@ enum ChatRoute: Hashable {
 enum Place: Hashable {
     case chat(ChatRoute)
     case projects
+    case project(String)
+    case schedules
 
     static func chat(id: String) -> Place { .chat(.chat(id)) }
 }
@@ -20,6 +22,8 @@ enum Place: Hashable {
 @MainActor @Observable
 final class Router {
     var place: Place? { didSet { if place != oldValue { startedChatID = nil } } }
+    /// The new chat the app opens on. It waits without the keyboard.
+    private var homeToken = UUID()
     /// The chat a new chat became with its first message.
     var startedChatID: String?
     /// What the sidebar marks as open.
@@ -28,6 +32,18 @@ final class Router {
     var projectPath: [String] = []
     var isShowingSettings = false
     var isShowingActivity = false
+
+    init() { place = .chat(.new(projectID: nil, token: homeToken)) }
+
+    /// The home screen, until its first message is sent.
+    var isHome: Bool { startedChatID == nil && place == home }
+    private var home: Place { .chat(.new(projectID: nil, token: homeToken)) }
+
+    func goHome() {
+        guard !isHome else { return }
+        homeToken = UUID()
+        place = home
+    }
 
     func open(_ route: ChatRoute) {
         isShowingSettings = false

@@ -26,19 +26,32 @@ struct ProjectsView: View {
                 }
             }
             .navigationTitle("Projects").navigationBarTitleDisplayMode(.inline)
+            .listButton()
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Add Project", systemImage: "plus") { isAdding = true }.disabled(!session.isOnline) } }
             .navigationDestination(for: String.self) { id in
-                if let project = session.projects.first(where: { $0.id == id }) {
-                    ProjectView(project: project)
-                } else {
-                    ContentUnavailableView("This project was removed", systemImage: "folder").emptyCanvas()
-                }
+                ProjectPage(id: id)
             }
             .sheet(isPresented: $isAdding) {
                 FolderPicker { path in runner.run { router.projectPath = [try await session.addProject(path: path)] } }
             }
         }
         .errorAlert(runner)
+    }
+}
+
+/// A project's chats and files. In DSH a project is a folder on the Mac that holds separate chats.
+struct ProjectPage: View {
+    let id: String
+    @Environment(MacSession.self) private var session
+
+    var body: some View {
+        if let project = session.projects.first(where: { $0.id == id }) {
+            ProjectView(project: project)
+        } else if session.hasLoadedProjects {
+            ContentUnavailableView("This project was removed", systemImage: "folder").emptyCanvas()
+        } else {
+            ProgressView().emptyCanvas()
+        }
     }
 }
 

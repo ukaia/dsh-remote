@@ -7,30 +7,40 @@ extension EnvironmentValues {
 }
 
 /// A list beside what is chosen in it. On a narrow portrait screen iOS lays the
-/// list over the page: there it shows while nothing is chosen, so an open iPhone Duo or an
-/// iPad never starts on an empty page, and steps aside for a choice.
+/// list over the page: there it shows while nothing is chosen, and steps aside for a choice.
+/// Where only one fits, the page shows while something is chosen.
 struct TwoColumns<Selection: Hashable, Sidebar: View, Detail: View>: View {
-    let selection: Selection?
+    @Binding var selection: Selection?
     /// A third column is open. The list steps aside for it where three do not fit.
     let needsRoom: Bool
     @ViewBuilder let sidebar: Sidebar
     @ViewBuilder let detail: Detail
     @State private var visibility = NavigationSplitViewVisibility.all
+    @State private var column = NavigationSplitViewColumn.detail
+    @State private var rail: CGFloat = 0
     @State private var coversPage = false
     @State private var fitsThree = false
     @State private var steppedAside = false
     @Environment(\.horizontalSizeClass) private var width
 
     var body: some View {
-        NavigationSplitView(columnVisibility: $visibility) { sidebar } detail: { detail }
+        NavigationSplitView(columnVisibility: $visibility, preferredCompactColumn: $column) { sidebar } detail: { detail }
             .navigationSplitViewStyle(.balanced)
             .environment(\.isSplit, width == .regular)
+            .environment(\.sideRail, width == .compact ? rail : 0)
+            // A closed iPhone Duo keeps the clock and battery beside the page, not above it.
+            .onGeometryChange(for: CGFloat.self) { $0.size.height > $0.size.width && $0.safeAreaInsets.trailing > 50 ? $0.safeAreaInsets.trailing : 0 } action: { rail = $0 }
             .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
                 fitsThree = size.width >= 1000
                 let covers = size.height > size.width && size.width < 800
                 if covers != coversPage { coversPage = covers; settle() }
             }
-            .onChange(of: selection) { if coversPage { settle() } }
+            .onChange(of: selection, initial: true) {
+                column = selection == nil ? .sidebar : .detail
+                if coversPage { settle() }
+            }
+            // Going back to the list closes the page, so the same row opens it again.
+            .onChange(of: column) { if width == .compact, column == .sidebar, selection != nil { selection = nil } }
             .onChange(of: needsRoom) {
                 if needsRoom, !fitsThree, visibility != .detailOnly {
                     steppedAside = true

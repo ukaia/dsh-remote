@@ -32,6 +32,11 @@ enum Markdown {
         text.replacing(#/```+\w*|`|\*\*|^#+ /#, with: "").replacing(#/\*(?<words>[^*\s][^*]*)\*/#) { $0.words }.replacing(#/\s+/#, with: " ").trimmingCharacters(in: .whitespaces)
     }
 
+    /// One line without markup or a dash left hanging at the end.
+    static func title(_ text: String) -> String {
+        plain(text).replacing(#/^(?:#+|[-*>])\s+|\s*[—–:-]+$/#, with: "")
+    }
+
     static func inline(_ text: String) -> AttributedString {
         var options = AttributedString.MarkdownParsingOptions()
         options.interpretedSyntax = .inlineOnlyPreservingWhitespace

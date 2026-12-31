@@ -27,15 +27,15 @@ private struct Composer: View {
     @Bindable var chat: ChatModel
     let runner: ActionRunner
     @Environment(MacSession.self) private var session
+    @Environment(Router.self) private var router
     @FocusState private var isFocused: Bool
     @State private var photos: [PhotosPickerItem] = []
     @State private var isPickingPhotos = false
     @State private var isChoosingModel = false
 
-    /// One slim row at rest. The model and permission rows open with the keyboard, for a
-    /// chat's first message, and when the last turn failed and may need another model.
+    /// One slim row at rest. The model and permission rows open with the keyboard, and when the last turn failed and may need another model.
     private var isOpen: Bool {
-        if isFocused || chat.chatID == nil || !chat.draft.isEmpty || !chat.attachments.isEmpty { return true }
+        if isFocused || !chat.draft.isEmpty || !chat.attachments.isEmpty { return true }
         if !chat.isRunning, case .notice(.error, _, _)? = chat.items.last?.content { return true }
         return false
     }
@@ -84,7 +84,7 @@ private struct Composer: View {
         }
         .sheet(isPresented: $isChoosingModel) { ModelPicker(chat: chat, runner: runner) }
         .disabled(!session.isOnline)
-        .onAppear { if chat.chatID == nil { isFocused = true } }
+        .onAppear { if chat.chatID == nil, !router.isHome { isFocused = true } }
     }
 
     private var addMenu: some View {

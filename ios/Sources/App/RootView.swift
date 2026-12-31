@@ -28,32 +28,34 @@ struct MacView: View {
     @Environment(\.horizontalSizeClass) private var width
 
     var body: some View {
-        TwoColumns(selection: router.place, needsRoom: router.isShowingActivity) {
+        TwoColumns(selection: $router.place, needsRoom: router.isShowingActivity) {
             Sidebar(selection: $router.place)
         } detail: {
-            switch router.place {
-            case .chat(let route): ChatScreen(session: session, route: route).id(route)
-            case .projects: ProjectsView()
-            case nil: NothingOpen()
+            Group {
+                switch router.place {
+                case .chat(let route): ChatScreen(session: session, route: route).id(route)
+                case .projects: ProjectsView()
+                case .project(let id): NavigationStack { ProjectPage(id: id) }.id(id)
+                case .schedules: NavigationStack { SchedulesView().listButton() }
+                case nil: Color.clear.emptyCanvas()
+                }
             }
+            .sideRail { if showsSections { SectionBar() } }
         }
         // Over the chat the panel is a sheet, which should not follow to the next chat.
         .onChange(of: router.place) { if width == .compact { router.isShowingActivity = false } }
+        // Beside the list there is always a page.
+        .onChange(of: width == .regular && router.place == nil, initial: true) { _, isEmpty in if isEmpty { router.goHome() } }
         .sheet(isPresented: $router.isShowingSettings) { SettingsSheet() }
         .environment(session)
         .environment(router)
     }
-}
 
-private struct NothingOpen: View {
-    var body: some View {
-        ContentUnavailableView {
-            VStack(spacing: 12) {
-                Narwhal(width: 56, relativeTo: .title2)
-                Text("No chat open").font(.title3.weight(.medium))
-            }
-            .foregroundStyle(Theme.label)
-        } description: { Text("Choose a chat or start a new one.") }
-        .emptyCanvas()
+    private var showsSections: Bool {
+        switch router.place {
+        case .projects, .schedules: true
+        case .chat(.new): router.startedChatID == nil
+        default: false
+        }
     }
 }

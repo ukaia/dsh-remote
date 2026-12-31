@@ -26,7 +26,14 @@ final class ChatModel: Identifiable {
     let id = UUID()
     let session: MacSession
     private(set) var chatID: String?
-    let projectID: String?
+    /// Where a new chat will start. Nil for none.
+    var projectID: String? {
+        didSet {
+            guard projectID != oldValue, chatID == nil else { return }
+            session.drafts[Self.draftKey(nil, oldValue)] = nil
+            keepDraft()
+        }
+    }
 
     private(set) var items: [ChatItem] = []
     private(set) var live: [ChatItem] = []

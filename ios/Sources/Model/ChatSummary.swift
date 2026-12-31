@@ -43,6 +43,8 @@ struct Goal: Hashable, Sendable {
 final class ChatSummary: Identifiable {
     nonisolated let id: String
     private(set) var title = ""
+    /// The title without markup. DSH may use the first words of a message as they are.
+    private var shownTitle = ""
     private(set) var preview = ""
     private(set) var directory = ""
     private(set) var updatedAt = Date.distantPast
@@ -70,7 +72,7 @@ final class ChatSummary: Identifiable {
 
     /// What its main chat calls a subagent. DSH gives subagents no title of their own.
     var agentName: String?
-    var displayTitle: String { !title.isEmpty ? title : agentName ?? String(localized: "New chat") }
+    var displayTitle: String { !shownTitle.isEmpty ? shownTitle : agentName ?? String(localized: "New chat") }
 
     /// Skips writes that change nothing, so views are not redrawn for them.
     private func set<Value: Equatable>(_ path: ReferenceWritableKeyPath<ChatSummary, Value>, _ value: Value) {
@@ -89,7 +91,9 @@ final class ChatSummary: Identifiable {
 
     func apply(key: String, value: JSON) {
         switch key {
-        case "title": set(\.title, value.string ?? "")
+        case "title":
+            set(\.title, value.string ?? "")
+            set(\.shownTitle, Markdown.title(title))
         case "preview": set(\.preview, Markdown.plain(value.string ?? ""))
         case "sessionListMetadata": if let blank = value.blank.bool { set(\.isBlank, blank) }
         case "modelSelection": set(\.model, ModelChoice(value.next) ?? ModelChoice(value.lastUsed))

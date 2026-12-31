@@ -2,16 +2,20 @@ import SwiftUI
 
 enum ChatGrouping: String { case recent, project }
 
-/// Every chat, the way to Projects, and a row of controls at the bottom within reach of a thumb.
+/// Projects, every chat, and the controls within reach of a thumb: in a row at the bottom,
+/// or in the side strip of a closed iPhone Duo, where they cover no chats.
 struct Sidebar: View {
     @Environment(MacSession.self) private var session
     @Binding var selection: Place?
     @AppStorage("sidebarGrouping") private var grouping = ChatGrouping.recent
+    @AppStorage("areProjectsCollapsed") private var areProjectsCollapsed = false
     @AppStorage("isPinnedCollapsed") private var isPinnedCollapsed = false
     @State private var search = ChatSearch()
     @State private var runner = ActionRunner()
     @State private var isShowingArchive = false
     @State private var isShowingMacs = false
+    @State private var isSearchOpen = false
+    @Environment(\.sideRail) private var sideRail
     @Environment(\.isSplit) private var isSplit
     @Environment(Router.self) private var router
 
@@ -21,15 +25,11 @@ struct Sidebar: View {
             if search.isActive {
                 SearchResults(search: search, selection: router.openPlace)
             } else {
-                NavigationLink(value: Place.projects) {
-                    Label { Text("Projects") } icon: { Image(systemName: "folder").foregroundStyle(Theme.label) }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                }
-                .sidebarRow(isSelected: router.openPlace == .projects)
                 WaitingSection(selection: router.openPlace)
+                projects
                 if !session.pinnedChats.isEmpty {
                     SidebarHeader("Pinned") {
-                        Button(isPinnedCollapsed ? "Show Pinned" : "Hide Pinned", systemImage: "chevron.down") { withAnimation(.snappy) { isPinnedCollapsed.toggle() } }
-                            .rotationEffect(.degrees(isPinnedCollapsed ? -90 : 0))
+                        FoldButton(title: isPinnedCollapsed ? "Show Pinned" : "Hide Pinned", isFolded: $isPinnedCollapsed)
                     }
                     if !isPinnedCollapsed { ChatRows(chats: session.pinnedChats, runner: runner, selection: router.openPlace) }
                 }
@@ -38,10 +38,17 @@ struct Sidebar: View {
         }
         .listStyle(.plain)
         .environment(\.defaultMinListRowHeight, 0)
-        .scrollContentBackground(.hidden).background(Theme.sidebar, ignoresSafeAreaEdges: .all)
+        .scrollContentBackground(.hidden).background(isSplit ? Theme.sidebar : Theme.base, ignoresSafeAreaEdges: .all)
         .scrollDismissesKeyboard(.immediately)
         .scrollEdgeEffectStyle(.soft, for: .all)
-        .safeAreaBar(edge: .bottom) { SidebarBar(query: $search.query, selection: $selection) }
+        .safeAreaBar(edge: .bottom) {
+            if sideRail == 0 || isSearchOpen { SidebarBar(query: $search.query, selection: $selection, isSearchOpen: $isSearchOpen) }
+        }
+        .sideRail {
+            RailButton(title: "Settings", symbol: "gearshape") { router.isShowingSettings = true }
+            RailButton(title: "Search", symbol: "magnifyingglass") { isSearchOpen = true }
+            NewChatButton(selection: $selection, size: RailButton.size)
+        }
         .overlay(alignment: .trailing) {
             if isSplit { Rectangle().fill(Theme.outline).frame(width: 0.5).ignoresSafeArea().allowsHitTesting(false) }
         }
@@ -57,6 +64,21 @@ struct Sidebar: View {
         .sheet(isPresented: $isShowingMacs) { MacsSheet() }
         .sheet(isPresented: $isShowingArchive) { ArchivedChatsView() }
         .errorAlert(runner)
+    }
+
+    /// In the order DSH keeps them. A project opens on its chats and files.
+    @ViewBuilder private var projects: some View {
+        SidebarHeader("Projects") { FoldButton(title: areProjectsCollapsed ? "Show Projects" : "Hide Projects", isFolded: $areProjectsCollapsed) }
+        if !areProjectsCollapsed {
+            ForEach(session.projects.prefix(6)) { project in
+                NavigationLink(value: Place.project(project.id)) { ProjectRow(project: project) }
+                    .sidebarRow(isSelected: router.openPlace == .project(project.id))
+            }
+            NavigationLink(value: Place.projects) {
+                Text(session.projects.isEmpty ? "Add a Project" : "All Projects").font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            }
+            .sidebarRow(isSelected: router.openPlace == .projects)
+        }
     }
 
     @ViewBuilder private var chats: some View {
@@ -87,6 +109,52 @@ struct Sidebar: View {
             }
             Button("Archived Chats", systemImage: "archivebox") { isShowingArchive = true }
         }
+    }
+}
+
+private struct FoldButton: View {
+    let title: LocalizedStringKey
+    @Binding var isFolded: Bool
+
+    var body: some View {
+        Button(title, systemImage: "chevron.down") { withAnimation(.snappy) { isFolded.toggle() } }.rotationEffect(.degrees(isFolded ? -90 : 0))
+    }
+}
+
+private struct ProjectRow: View {
+    let project: Project
+    @Environment(MacSession.self) private var session
+    @ScaledMetric(relativeTo: .body) private var iconWidth = 26
+
+    var body: some View {
+        let chats = session.chatsByProject[project.id] ?? []
+        HStack(spacing: 14) {
+            ProjectIcon(projectID: project.id).frame(width: iconWidth)
+            Text(project.title).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            if chats.contains(where: \.isRunning) { StateRing(state: .working).accessibilityLabel("Working") }
+        }
+        .modifier(RowHeight())
+    }
+}
+
+/// A little more air where the list has the screen to itself.
+private struct RowHeight: ViewModifier {
+    @Environment(\.isSplit) private var isSplit
+
+    func body(content: Content) -> some View { content.padding(.vertical, 6).frame(minHeight: isSplit ? 44 : 52) }
+}
+
+private struct RailButton: View {
+    static let size: CGFloat = 50
+    let title: LocalizedStringKey
+    let symbol: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol).labelStyle(.iconOnly).font(.title3).frame(width: Self.size, height: Self.size).contentShape(.circle)
+        }
+        .buttonStyle(.plain).glassEffect(.regular.interactive(), in: .circle)
     }
 }
 
@@ -160,10 +228,12 @@ private struct SidebarRow: ViewModifier {
 private struct SidebarBar: View {
     @Binding var query: String
     @Binding var selection: Place?
+    /// Set by the search button in the side strip, which leaves only the field here.
+    @Binding var isSearchOpen: Bool
     @Environment(Router.self) private var router
     @FocusState private var isFocused: Bool
 
-    private var isSearching: Bool { isFocused || !query.isEmpty }
+    private var isSearching: Bool { isFocused || isSearchOpen || !query.isEmpty }
 
     var body: some View {
         GlassEffectContainer(spacing: 8) {
@@ -177,7 +247,7 @@ private struct SidebarBar: View {
                 HStack(spacing: 6) {
                     TextField("Search", text: $query, prompt: Text("Search")).focused($isFocused).submitLabel(.search).autocorrectionDisabled()
                     if isSearching {
-                        Button("Cancel Search", systemImage: "xmark.circle.fill") { query = ""; isFocused = false }
+                        Button("Cancel Search", systemImage: "xmark.circle.fill") { query = ""; isFocused = false; isSearchOpen = false }
                             .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary)
                     }
                 }
@@ -190,6 +260,8 @@ private struct SidebarBar: View {
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .padding(.horizontal, 14).padding(.vertical, 8)
         .animation(.snappy, value: isSearching)
+        .onAppear { if isSearchOpen { isFocused = true } }
+        .onChange(of: isFocused) { if !isFocused, query.isEmpty { isSearchOpen = false } }
     }
 }
 
@@ -197,6 +269,7 @@ private struct NewChatButton: View {
     @Environment(MacSession.self) private var session
     @Environment(Router.self) private var router
     @Binding var selection: Place?
+    var size: CGFloat = 44
 
     var body: some View {
         Menu {
@@ -207,7 +280,7 @@ private struct NewChatButton: View {
             Button("Without a Project", systemImage: "bubble.left") { selection = .chat(.new(in: nil)) }
         } label: {
             Label("New Chat", systemImage: "square.and.pencil").labelStyle(.iconOnly).font(.body.weight(.semibold))
-                .foregroundStyle(Theme.onFill).frame(width: 44, height: 44).background(Theme.label, in: .circle)
+                .foregroundStyle(Theme.onFill).frame(width: size, height: size).background(Theme.label, in: .circle)
         } primaryAction: {
             selection = .chat(.new(in: currentProject))
         }
@@ -215,10 +288,14 @@ private struct NewChatButton: View {
         .disabled(!session.isOnline).opacity(session.isOnline ? 1 : 0.4)
     }
 
-    /// The project in use, so a new chat usually starts in the right place.
+    /// The project in use. A new chat started anywhere else belongs to none until one is chosen.
     private var currentProject: String? {
-        if case .chat(.chat(let id))? = router.openPlace { return session.project(containing: id)?.id }
-        return session.recentChats.lazy.compactMap { session.project(containing: $0.id)?.id }.first ?? session.projects.first?.id
+        switch router.openPlace {
+        case .chat(.chat(let id)): session.project(containing: id)?.id
+        case .project(let id): id
+        case .projects: router.projectPath.last
+        default: nil
+        }
     }
 }
 
@@ -266,7 +343,7 @@ private struct WaitingRow: View {
 private struct ChatRows: View {
     let chats: [ChatSummary]
     let runner: ActionRunner
-    var limit = 50
+    var limit = 12
     let selection: Place?
     @State private var extra = 0
 
@@ -275,7 +352,7 @@ private struct ChatRows: View {
             ChatRow(chat: chat, runner: runner, isSelected: selection == .chat(id: chat.id))
         }
         if chats.count > limit + extra {
-            Button("Show More") { extra += 100 }.font(.subheadline).foregroundStyle(.secondary).buttonStyle(.plain)
+            Button("Show More") { extra += 30 }.font(.subheadline).foregroundStyle(.secondary).buttonStyle(.plain)
                 .frame(minHeight: 44).sidebarRow()
         }
     }
@@ -298,7 +375,7 @@ private struct ChatRow: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 ChatState(chat: chat)
             }
-            .padding(.vertical, 6).frame(minHeight: 44)
+            .modifier(RowHeight())
         }
         .sidebarRow(isSelected: isSelected)
         .swipeActions(edge: .trailing) {
