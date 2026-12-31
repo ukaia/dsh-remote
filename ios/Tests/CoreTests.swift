@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Testing
 @testable import DSHRemote
@@ -83,4 +84,19 @@ import Testing
         ("   ", []),
     ])
     func splits(text: String, words: [String]) { #expect(CommandLineWords.split(text) == words) }
+}
+
+/// The expected values were made by the plug-in's side (Node).
+@Suite("Plug-in interop") struct InteropTests {
+    @Test func opensWhatTheMacSealed() throws {
+        let sealed = "AwMDAwMDAwMDAwMDXtzXIWAKCisOLCZ+x3WdLtcerorR8edQVrHyn8HJYtuTnV9RqtmJYqaqcSfloZQxBVmtgP4ofwe87xMAt2hRrW2g"
+        let box = try AES.GCM.SealedBox(combined: #require(Data(base64Encoded: sealed)))
+        let plain = try AES.GCM.open(box, using: SymmetricKey(data: Data(repeating: 7, count: 32)))
+        let alert = try JSONDecoder().decode(PushAlert.self, from: plain)
+        #expect([alert.title, alert.body, alert.chat, alert.host] == ["Title", "Needs you.", "s1", "host"])
+    }
+
+    @Test func showsTheSameApprovalCode() {
+        #expect(approvalCode(for: Data(repeating: 1, count: 91)) == "535120")
+    }
 }
