@@ -45,9 +45,12 @@ private struct PairingStep: View {
 }
 
 struct AddMacView: View {
+    /// A Mac this device knows already. Only its own code is accepted then.
+    var again: MacSession?
     @Environment(\.dismiss) private var dismiss
     @State private var link: PairingLink?
     @State private var pasteFailed = false
+    @State private var isOtherMac = false
     @State private var cameraAllowed: Bool?
 
     var body: some View {
@@ -55,7 +58,7 @@ struct AddMacView: View {
             VStack(spacing: 20) {
                 Group {
                     if DataScannerViewController.isSupported, cameraAllowed == true {
-                        CodeScanner { text in if link == nil { link = PairingLink(text) } }
+                        CodeScanner { text in if link == nil, let found = PairingLink(text) { accept(found) } }
                     } else {
                         ContentUnavailableView {
                             Label("Camera not available", systemImage: "camera")
@@ -73,12 +76,12 @@ struct AddMacView: View {
                     .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 PasteButton(payloadType: String.self) { strings in
                     let found = strings.lazy.compactMap { PairingLink($0) }.first
-                    if let found { link = found } else { pasteFailed = true }
+                    if let found { accept(found) } else { pasteFailed = true }
                 }
                 .buttonBorderShape(.capsule)
             }
             .padding()
-            .navigationTitle("Add a Mac")
+            .navigationTitle(again == nil ? "Add a Mac" : "Pair Again")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() } } }
             .navigationDestination(item: $link) { link in PairingProgressView(link: link) { dismiss() } }
@@ -86,7 +89,15 @@ struct AddMacView: View {
                 Text("Copy the link from iPhone Remote in DSH's settings and try again.")
             }
         }
+        .alert("That code is for another Mac", isPresented: $isOtherMac) { Button("OK") {} } message: {
+            Text("Show a pairing code on \(again?.name ?? ""), or use Add a Mac for a new one.")
+        }
         .task { cameraAllowed = await AVCaptureDevice.requestAccess(for: .video) }
+    }
+
+    private func accept(_ found: PairingLink) {
+        guard !isOtherMac else { return }
+        if let again, found.hostID != again.id { isOtherMac = true } else { link = found }
     }
 }
 

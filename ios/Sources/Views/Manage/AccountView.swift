@@ -2,6 +2,8 @@ import SwiftUI
 
 /// The DeepSeek account DSH is signed in to.
 struct AccountSection: View {
+    /// Shows only the balance, and nothing while signed out.
+    var isSummary = false
     @Environment(MacSession.self) private var session
     @State private var account: Account?
     @State private var isSigningOut = false
@@ -17,6 +19,18 @@ struct AccountSection: View {
     }
 
     var body: some View {
+        if isSummary { summary } else { full }
+    }
+
+    private var summary: some View {
+        Section {
+            ForEach(account?.balances ?? [], id: \.self) { LabeledContent("Balance", value: $0) }
+            if account?.isSignedIn == true, let url = account?.usage { Link("DeepSeek Usage", destination: url) }
+        } header: { if account?.isSignedIn == true { Text("DeepSeek account") } }
+        .task { await load() }
+    }
+
+    private var full: some View {
         Section {
             if let account {
                 if account.isSignedIn {

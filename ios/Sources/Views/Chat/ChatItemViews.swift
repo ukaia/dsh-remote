@@ -5,14 +5,15 @@ struct ChatItemView: View {
     let item: ChatItem
     let chat: ChatModel
     let runner: ActionRunner
+    var endsTurn = false
 
     var body: some View {
         switch item.content {
         case .prompt(let text, let images, let files): PromptBubble(text: text, images: images, files: files, chat: chat)
-        case .answer(let blocks, let source): AnswerView(blocks: blocks, source: source, seq: item.seq, chat: chat, runner: runner)
+        case .answer(let blocks, let source): AnswerView(blocks: blocks, source: source, seq: item.seq, chat: chat, runner: runner, showsActions: endsTurn)
         case .activity(let steps): ActivityView(steps: steps, chat: chat)
         case .changes(let changes): ChangesCard(changes: changes, chat: chat)
-        case .notice(let kind, let text): NoticeView(kind: kind, text: text, chat: chat, runner: runner)
+        case .notice(let kind, let text, let details): NoticeView(kind: kind, text: text, details: details, chat: chat, runner: runner)
         }
     }
 }
@@ -28,10 +29,10 @@ private struct PromptBubble: View {
             ForEach(images) { RemoteImage(image: $0, chat: chat).frame(maxWidth: 240, maxHeight: 240) }
             ForEach(files, id: \.self) { Label($0, systemImage: "paperclip").font(.footnote).foregroundStyle(.secondary) }
             if !text.isEmpty {
-                Text(text)
+                Text(text).lineSpacing(3)
                     .textSelection(.enabled)
-                    .padding(.horizontal, 14).padding(.vertical, 10)
-                    .background(Theme.bubble, in: .rect(cornerRadius: Theme.Radius.large))
+                    .padding(.horizontal, 16).padding(.vertical, 11)
+                    .background(Theme.bubble, in: .rect(cornerRadius: Theme.Radius.extraLarge))
                     .contextMenu { CopyButton(text: text) }
             }
         }
@@ -48,16 +49,27 @@ private struct AnswerView: View {
     @Environment(MacSession.self) private var session
     @Environment(Router.self) private var router
 
+    let showsActions: Bool
+
     var body: some View {
-        MarkdownView(blocks: blocks)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contextMenu {
-                CopyButton(text: source)
-                ShareLink(item: source)
-                if let seq, let id = chat.chatID {
-                    Button("Continue in a New Chat", systemImage: "arrow.triangle.branch") { runner.run { router.open(.chat(try await session.fork(id, at: seq))) } }
+        VStack(alignment: .leading, spacing: 14) {
+            MarkdownView(blocks: blocks)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contextMenu { CopyButton(text: source); ShareLink(item: source); branch }
+            if showsActions {
+                HStack(spacing: 4) {
+                    Group { CopyButton(text: source); ShareLink(item: source); branch }
+                        .labelStyle(.iconOnly).frame(minWidth: 36, minHeight: 36).contentShape(.rect)
                 }
+                .buttonStyle(.plain).font(.footnote).foregroundStyle(.secondary).padding(.leading, -10)
             }
+        }
+    }
+
+    @ViewBuilder private var branch: some View {
+        if let seq, let id = chat.chatID {
+            Button("Continue in a New Chat", systemImage: "arrow.triangle.branch") { runner.run { router.open(.chat(try await session.fork(id, at: seq))) } }
+        }
     }
 }
 
@@ -65,7 +77,7 @@ struct MarkdownView: View {
     let blocks: [MarkdownBlock]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 16) {
             ForEach(blocks) { MarkdownBlockView(content: $0.content) }
         }
     }
@@ -76,12 +88,12 @@ private struct MarkdownBlockView: View {
 
     var body: some View {
         switch content {
-        case .paragraph(let text): Text(text).textSelection(.enabled).lineSpacing(3)
+        case .paragraph(let text): Text(text).textSelection(.enabled).lineSpacing(5)
         case .heading(let level, let text):
-            Text(text).font(level == 1 ? .title2.bold() : level == 2 ? .title3.bold() : .headline).padding(.top, 4).accessibilityAddTraits(.isHeader)
+            Text(text).font(level == 1 ? .title2.bold() : level == 2 ? .title3.bold() : .headline).padding(.top, 8).accessibilityAddTraits(.isHeader)
         case .code(let language, let text): CodeBlock(language: language, text: text)
         case .list(let items):
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 10) {
                 ForEach(items) { item in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         if let checked = item.isChecked {
@@ -89,7 +101,7 @@ private struct MarkdownBlockView: View {
                         } else {
                             Text(item.marker).foregroundStyle(.secondary).monospacedDigit()
                         }
-                        Text(item.text).textSelection(.enabled)
+                        Text(item.text).textSelection(.enabled).lineSpacing(5)
                     }
                     .padding(.leading, CGFloat(item.depth) * 16)
                 }
@@ -267,19 +279,34 @@ private struct StepText: View {
 private struct NoticeView: View {
     let kind: ChatItem.Notice
     let text: String
+    let details: String?
     let chat: ChatModel
     let runner: ActionRunner
+    @State private var isShowingDetails = false
 
     var body: some View {
         switch kind {
         case .info: Text(text).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
         case .error:
-            VStack(alignment: .leading, spacing: 8) {
-                Label(text, systemImage: "exclamationmark.triangle.fill").font(.subheadline).textSelection(.enabled)
-                if !chat.isRunning { Button("Try Again") { runner.run { try await chat.resume() } }.buttonStyle(.dsh).controlSize(.small) }
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Image(systemName: "exclamationmark.circle").foregroundStyle(Theme.danger).accessibilityLabel("Error")
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(text).lineSpacing(3).textSelection(.enabled)
+                    if isShowingDetails, let details { Text(details).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled) }
+                    if !chat.isRunning || details != nil {
+                        HStack(spacing: 16) {
+                            if !chat.isRunning { Button("Try Again") { runner.run { try await chat.resume() } }.buttonStyle(.dsh).controlSize(.small) }
+                            if details != nil {
+                                Button(isShowingDetails ? "Hide Details" : "Details") { withAnimation(.snappy) { isShowingDetails.toggle() } }
+                                    .buttonStyle(.plain).foregroundStyle(.secondary).frame(minHeight: 34)
+                            }
+                        }
+                    }
+                }
             }
-            .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.deletedFill, in: .rect(cornerRadius: Theme.Radius.medium))
+            .font(.subheadline)
+            .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+            .flatCard(cornerRadius: Theme.Radius.large)
         }
     }
 }

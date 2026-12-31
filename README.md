@@ -15,6 +15,8 @@ This is an unofficial project. It is not made or endorsed by DeepSeek.
 - Approve or deny what DSH wants to run, and answer its questions
 - Queue a message, send it into the current turn, or stop DSH
 - See the files a turn changed, with diffs
+- Follow a project's work in one panel: shared tasks, subagents, background work and to-dos
+- See how full a chat's context is, with any provider
 - Manage projects, browse and search their files, and open a terminal
 - Manage plug-ins, MCP servers, schedules, models, API keys and DSH's settings
 - Pair with several Macs and switch between them
@@ -24,10 +26,10 @@ This is an unofficial project. It is not made or endorsed by DeepSeek.
 
 ### 1. The plug-in, on your Mac
 
-Download `dsh-remote-bridge-1.0.2.tgz` from the latest release, then:
+Download `dsh-remote-bridge-1.0.3.tgz` from the latest release, then:
 
 ```sh
-dsh plugin --profile desktop add ./dsh-remote-bridge-1.0.2.tgz
+dsh plugin --profile desktop add ./dsh-remote-bridge-1.0.3.tgz
 ```
 
 DSH picks it up while running. If **Settings > iPhone Remote** does not appear,

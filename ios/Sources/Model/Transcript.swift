@@ -59,7 +59,8 @@ struct ChatItem: Identifiable, Hashable, Sendable {
         case prompt(text: String, images: [ChatImage], files: [String])
         case answer([MarkdownBlock], source: String)
         case activity([ToolStep])
-        case notice(Notice, String)
+        /// The last value is the original wording, when the text says it more plainly.
+        case notice(Notice, String, details: String? = nil)
         case changes(ChangeSet)
     }
 
@@ -254,10 +255,9 @@ actor TranscriptBuilder {
             settleRunningSteps()
             hasTurnEnd = true
             switch data.reason.kind.string {
-            case "error": 
-                let message = data.reason.error.message.string ?? "The model returned an error."
-                let isModelMissing = ["UNKNOWN_MODEL", "NO_ADAPTER"].contains(data.reason.error.code.string)
-                add(.notice(.error, isModelMissing ? message + "\n\n" + String(localized: "Choose another model below, then try again.") : message))
+            case "error":
+                let (text, details) = ModelError.explain(data.reason.error.message.string ?? String(localized: "The model returned an error."), code: data.reason.error.code.string, at: date)
+                add(.notice(.error, text, details: details))
             case "aborted", "interrupted": add(.notice(.info, "Stopped"))
             case "max-tokens": add(.notice(.info, "The answer reached the length limit."))
             case "blocked": add(.notice(.info, "The turn was blocked."))

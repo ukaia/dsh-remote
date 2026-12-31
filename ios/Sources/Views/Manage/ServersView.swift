@@ -38,7 +38,7 @@ struct ServersView: View {
         }
         .listCanvas()
         .overlay {
-            if servers == nil { ProgressView() } else if servers?.isEmpty == true { ContentUnavailableView("No MCP servers", systemImage: ManagePage.servers.symbol, description: Text("Servers give DSH extra tools.")) }
+            if servers == nil { ProgressView() } else if servers?.isEmpty == true { ContentUnavailableView("No MCP servers", systemImage: SettingsPage.servers.symbol, description: Text("Servers give DSH extra tools.")) }
         }
         .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Add Server", systemImage: "plus") { isAdding = true }.disabled(!session.isOnline) } }
         .sheet(isPresented: $isAdding) { AddServerView() }

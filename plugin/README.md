@@ -4,7 +4,7 @@ A DeepSeek Harness (DSH) plug-in that lets the DSH Remote app for iPhone and
 iPad connect to DSH over a private, encrypted connection.
 
 ```sh
-dsh plugin --profile desktop add ./dsh-remote-bridge-1.0.2.tgz
+dsh plugin --profile desktop add ./dsh-remote-bridge-1.0.3.tgz
 ```
 
 Restart DSH, open **Settings > iPhone Remote**, and scan the code with the app.

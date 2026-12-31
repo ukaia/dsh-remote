@@ -1,6 +1,6 @@
 import SwiftUI
 
-enum ManagePage: String, Hashable, CaseIterable, Identifiable {
+enum SettingsPage: String, Hashable, CaseIterable, Identifiable {
     case plugins, servers, schedules, models, settings, mac
     var id: String { rawValue }
 
@@ -27,40 +27,44 @@ enum ManagePage: String, Hashable, CaseIterable, Identifiable {
     }
 }
 
-struct ManageTab: View {
+struct SettingsSheet: View {
     @Environment(MacSession.self) private var session
-    @State private var page: ManagePage?
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        TwoColumns(selection: page) {
-            List(selection: $page) {
-                if !session.isOnline { Section { ConnectionNotice() } }
+        NavigationStack {
+            List {
                 Section {
-                    ForEach(ManagePage.allCases.filter { $0 != .mac }) { page in
-                        NavigationLink(value: page) { Label { Text(page.title) } icon: { Image(systemName: page.symbol) } }
+                    VStack(spacing: 10) {
+                        Narwhal(width: 40, relativeTo: .title2).foregroundStyle(Theme.label).frame(width: 76, height: 76).background(Theme.inset, in: .circle)
+                        Text(session.name).font(.headline)
+                        HStack(spacing: 6) { StatusDot(status: session.status); Text(session.status.label).font(.footnote).foregroundStyle(.secondary) }
                     }
+                    .frame(maxWidth: .infinity)
+                    .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
                 }
-                Section {
-                    NavigationLink(value: ManagePage.mac) {
-                        Label { Text(session.name) } icon: { Image(systemName: ManagePage.mac.symbol) }
-                    }
-                } footer: { if !session.version.isEmpty { Text("Bridge plug-in \(session.version)") } }
+                if !session.isOnline { Section { ConnectionNotice() } }
+                Section("DSH") { rows([.models, .settings]) }
+                Section("Tools") { rows([.plugins, .servers, .schedules]) }
+                Section { rows([.mac]) } header: { Text("Connection") } footer: { if !session.version.isEmpty { Text("Plug-in \(session.version)") } }
             }
             .listCanvas()
-            .navigationTitle("Manage")
-            .toolbar { ToolbarItem(placement: .topBarLeading) { MacMenu() } }
-        } detail: {
-            if let page {
-                NavigationStack { ManageDetail(page: page) }.id(page)
-            } else {
-                ContentUnavailableView("Choose something to manage", systemImage: "slider.horizontal.3").emptyCanvas()
-            }
+            .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close", systemImage: "xmark") { dismiss() } } }
+            .navigationDestination(for: SettingsPage.self) { SettingsDetail(page: $0) }
+        }
+        .presentationDetents([.large])
+    }
+
+    private func rows(_ pages: [SettingsPage]) -> some View {
+        ForEach(pages) { page in
+            NavigationLink(value: page) { Label { Text(page.title) } icon: { Image(systemName: page.symbol).foregroundStyle(Theme.label) } }
         }
     }
 }
 
-private struct ManageDetail: View {
-    let page: ManagePage
+private struct SettingsDetail: View {
+    let page: SettingsPage
 
     var body: some View {
         Group {
@@ -73,7 +77,7 @@ private struct ManageDetail: View {
             case .mac: MacDetailsView()
             }
         }
-        .navigationTitle(Text(page.title))
+        .navigationTitle(Text(page.title)).navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -83,20 +87,23 @@ struct MacDetailsView: View {
     @State private var runner = ActionRunner()
     @State private var revision = 0
     @State private var isForgetting = false
+    @State private var isPairing = false
     @State private var name = ""
     @State private var address = ""
 
     var body: some View {
         List {
-            Section("Connection") {
+            Section {
+                LabeledContent("Name") { TextField("Name", text: $name).multilineTextAlignment(.trailing).onSubmit(save) }
                 LabeledContent("Status") { HStack { StatusDot(status: session.status); Text(session.status.label) } }
+            }
+            Section {
                 if let connection = session.connection { LabeledContent("Address", value: connection.address) }
                 LabeledContent("Port") { Text(session.mac.port, format: .number.grouping(.never)) }
                 LabeledContent("Encryption", value: "TLS 1.3, pinned certificate")
-                TextField("Name", text: $name).onSubmit(save)
-                TextField("Extra address, such as a VPN name", text: $address)
+                TextField("Another address", text: $address)
                     .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL).onSubmit(save)
-            }
+            } header: { Text("Connection") } footer: { Text("Add a VPN name or address to connect away from home.") }
             if session.isOnline {
                 LoadingView(id: revision, isInList: true) { try await session.call("bridge/status") } content: { status in
                     Section("Paired devices") {
@@ -121,9 +128,11 @@ struct MacDetailsView: View {
                     }
                 }
             }
+            Section { Button { isPairing = true } label: { Text("Pair Again").foregroundStyle(Theme.label) } } footer: { Text("Scan a new code if this Mac stops accepting this device. It replaces the old pairing.") }
             Section { Button("Forget This Mac", role: .destructive) { isForgetting = true } }
         }
         .listCanvas()
+        .sheet(isPresented: $isPairing) { AddMacView(again: session) }
         .onAppear { name = session.mac.name; address = session.mac.extraHost ?? "" }
         .onDisappear(perform: save)
         .confirmationDialog("Forget \(session.name)?", isPresented: $isForgetting, titleVisibility: .visible) {

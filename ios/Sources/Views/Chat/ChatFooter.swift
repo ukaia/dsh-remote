@@ -32,38 +32,48 @@ private struct Composer: View {
     @State private var isPickingPhotos = false
     @State private var isChoosingModel = false
 
+    /// One slim row at rest. The model and permission rows open with the keyboard, for a
+    /// chat's first message, and when the last turn failed and may need another model.
+    private var isOpen: Bool {
+        if isFocused || chat.chatID == nil || !chat.draft.isEmpty || !chat.attachments.isEmpty { return true }
+        if !chat.isRunning, case .notice(.error, _, _)? = chat.items.last?.content { return true }
+        return false
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if !chat.attachments.isEmpty { AttachmentStrip(chat: chat) }
-            TextField("Message", text: $chat.draft, prompt: Text(chat.isRunning ? "Add to the queue…" : "Ask DSH…"), axis: .vertical)
-                .lineLimit(1...8).focused($isFocused).padding(.horizontal, 6).padding(.top, 4)
-                .onKeyPress(.return, phases: .down) { press in
-                    guard press.modifiers.contains(.command) else { return .ignored }
-                    send()
-                    return .handled
-                }
-            HStack(spacing: 6) {
-                Menu {
-                    Button("Photos", systemImage: "photo.on.rectangle") { isPickingPhotos = true }
-                    Button("Paste Image", systemImage: "doc.on.clipboard") { pasteImage() }
-                    Button("Commands", systemImage: "slash.circle") { chat.draft = "/"; isFocused = true }
-                    if let id = chat.chatID { SkillMenu(chatID: id, chat: chat) }
-                } label: {
-                    Label("Add", systemImage: "plus").labelStyle(.iconOnly).foregroundStyle(Theme.label).frame(width: 34, height: 34).background(Theme.inset, in: .circle)
-                }
-                Button { isChoosingModel = true } label: {
-                    Text(modelTitle).lineLimit(1).padding(.horizontal, 10).frame(height: 34).contentShape(.capsule)
-                }
-                .accessibilityLabel("Model: \(modelTitle)")
-                PermissionMenu(chat: chat, runner: runner)
-                Spacer(minLength: 0)
-                SendButton(chat: chat, runner: runner, send: send)
+        VStack(alignment: .leading, spacing: 6) {
+            if !chat.attachments.isEmpty { AttachmentStrip(chat: chat).padding(6) }
+            HStack(spacing: 8) {
+                if !isOpen { addMenu }
+                TextField("Message", text: $chat.draft, prompt: Text(chat.isRunning ? "Add to the queue…" : "Ask DSH…"), axis: .vertical)
+                    .lineLimit(1...8).focused($isFocused).padding(.horizontal, isOpen ? 8 : 4).padding(.top, isOpen ? 6 : 0)
+                    .onKeyPress(.return, phases: .down) { press in
+                        guard press.modifiers.contains(.command) else { return .ignored }
+                        send()
+                        return .handled
+                    }
+                if !isOpen { SendButton(chat: chat, runner: runner, send: send) }
             }
-            .font(.subheadline).buttonStyle(.plain).foregroundStyle(.secondary)
-            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            if isOpen {
+                HStack(spacing: 4) {
+                    addMenu
+                    Button { isChoosingModel = true } label: {
+                        Text(modelTitle).lineLimit(1).padding(.horizontal, 10).frame(height: 36).contentShape(.capsule)
+                    }
+                    .accessibilityLabel("Model: \(modelTitle)")
+                    PermissionMenu(chat: chat, runner: runner)
+                    Spacer(minLength: 0)
+                    SendButton(chat: chat, runner: runner, send: send)
+                }
+                .font(.subheadline).foregroundStyle(.secondary)
+            }
         }
+        .buttonStyle(.plain)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility3)
         .padding(8)
-        .floatingCard(cornerRadius: 24)
+        .contentShape(.rect).onTapGesture { isFocused = true }
+        .floatingCard(cornerRadius: 26)
+        .animation(.snappy(duration: 0.2), value: isOpen)
         .photosPicker(isPresented: $isPickingPhotos, selection: $photos, maxSelectionCount: 6, matching: .images)
         .onChange(of: photos) { _, picked in
             guard !picked.isEmpty else { return }
@@ -75,6 +85,17 @@ private struct Composer: View {
         .sheet(isPresented: $isChoosingModel) { ModelPicker(chat: chat, runner: runner) }
         .disabled(!session.isOnline)
         .onAppear { if chat.chatID == nil { isFocused = true } }
+    }
+
+    private var addMenu: some View {
+        Menu {
+            Button("Photos", systemImage: "photo.on.rectangle") { isPickingPhotos = true }
+            Button("Paste Image", systemImage: "doc.on.clipboard") { pasteImage() }
+            Button("Commands", systemImage: "slash.circle") { chat.draft = "/"; isFocused = true }
+            if let id = chat.chatID { SkillMenu(chatID: id, chat: chat) }
+        } label: {
+            Label("Add", systemImage: "plus").labelStyle(.iconOnly).font(.body).foregroundStyle(Theme.label).frame(width: 36, height: 36).background(Theme.inset, in: .circle)
+        }
     }
 
     private var modelTitle: String {
@@ -129,14 +150,14 @@ private struct SendButton: View {
                 Button("Stop DSH", systemImage: "stop", role: .destructive) { runner.run { try await chat.stop() } }
             } label: { icon("arrow.up", label: "Send") } primaryAction: { send() }
         } else {
-            Button(action: send) { icon("arrow.up", label: "Send") }.disabled(isEmpty || chat.isSending).opacity(isEmpty ? 0.4 : 1)
+            Button(action: send) { icon("arrow.up", label: "Send") }.disabled(isEmpty || chat.isSending).opacity(isEmpty ? 0.3 : 1)
         }
     }
 
     private var isEmpty: Bool { chat.attachments.isEmpty && chat.draft.allSatisfy(\.isWhitespace) }
 
     private func icon(_ name: String, label: LocalizedStringKey) -> some View {
-        Image(systemName: name).font(.body.bold()).foregroundStyle(Theme.onFill).frame(width: 36, height: 36).background(.tint, in: .circle).accessibilityLabel(label)
+        Image(systemName: name).font(.body.bold()).foregroundStyle(Theme.onFill).frame(width: 36, height: 36).background(Theme.label, in: .circle).accessibilityLabel(label)
     }
 }
 
@@ -153,7 +174,7 @@ private struct PermissionMenu: View {
                 }
             } label: {
                 Label(session.permissionOptions.first { $0.id == current }?.name ?? current, systemImage: current == "danger-full-access" ? "exclamationmark.shield" : "checkmark.shield")
-                    .labelStyle(.titleAndIcon).lineLimit(1).padding(.horizontal, 8).frame(height: 34).contentShape(.capsule)
+                    .labelStyle(.titleAndIcon).lineLimit(1).padding(.horizontal, 8).frame(height: 36).contentShape(.capsule)
             }
             .foregroundStyle(current == "danger-full-access" ? AnyShapeStyle(Theme.warning) : AnyShapeStyle(.secondary))
         }
@@ -314,7 +335,7 @@ private struct ModelPicker: View {
                 }
             }
             .listCanvas()
-            .overlay { if session.modelGroups.isEmpty { ContentUnavailableView("No models", systemImage: "cpu", description: Text("Add a provider key under Manage.")) } }
+            .overlay { if session.modelGroups.isEmpty { ContentUnavailableView("No models", systemImage: "cpu", description: Text("Add a provider key in Settings.")) } }
             .searchable(text: $query, prompt: "Search models")
             .navigationTitle("Model").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", systemImage: "checkmark") { dismiss() } } }

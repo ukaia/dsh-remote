@@ -89,44 +89,65 @@ struct ConnectionNotice: View {
             VStack(alignment: .leading, spacing: 8) {
                 Label("Pair this device again", systemImage: "lock.trianglebadge.exclamationmark").font(.subheadline.weight(.semibold))
                 Text(message).font(.footnote).foregroundStyle(.secondary)
-                Button("Pair") { isPairing = true }.buttonStyle(.dsh).controlSize(.small)
+                Button("Pair Again") { isPairing = true }.buttonStyle(.dsh).controlSize(.small)
             }
-            .sheet(isPresented: $isPairing) { AddMacView() }
+            .sheet(isPresented: $isPairing) { AddMacView(again: session) }
         }
     }
 }
 
-/// Switches between paired Macs.
-struct MacMenu: View {
-    @Environment(AppModel.self) private var app
-    @Environment(MacSession.self) private var current
-    @State private var isAdding = false
+/// How long ago, as short as it can be: "5m", "3h", "2d", then "Mar 24". The same everywhere.
+struct ShortTime: View {
+    let date: Date
 
     var body: some View {
-        Menu {
-            Section("Macs") {
-                ForEach(app.sessions) { session in
-                    Button { app.selectedID = session.id } label: {
-                        Label { Text(session.name) } icon: { Image(systemName: session.id == current.id ? "checkmark" : "desktopcomputer") }
-                        Text(session.requests.isEmpty ? String(localized: session.status.label) : String(localized: "\(session.requests.count) waiting for you"))
-                    }
+        TimelineView(.everyMinute) { context in
+            Text(Self.text(for: date, now: context.date)).font(.footnote).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).fixedSize()
+        }
+        .accessibilityLabel(Text(date, format: .relative(presentation: .named)))
+    }
+
+    static func text(for date: Date, now: Date = .now) -> String {
+        let seconds = max(0, now.timeIntervalSince(date))
+        let unit: Duration.UnitsFormatStyle.Unit
+        switch seconds {
+        case ..<60: return String(localized: "now")
+        case ..<3600: unit = .minutes
+        case ..<86_400: unit = .hours
+        case ..<604_800: unit = .days
+        default:
+            let isThisYear = Calendar.current.isDate(date, equalTo: now, toGranularity: .year)
+            return date.formatted(isThisYear ? .dateTime.month(.abbreviated).day() : .dateTime.month(.abbreviated).year())
+        }
+        return Duration.seconds(seconds).formatted(.units(allowed: [unit], width: .narrow, maximumUnitCount: 1, fractionalPart: .hide(rounded: .down)))
+    }
+}
+
+/// How a piece of work stands. DSH reports no percentage, so the ring shows a state.
+struct StateRing: View {
+    enum State { case waiting, working, blocked, done, failed }
+    let state: State
+    @ScaledMetric(relativeTo: .body) private var size = 16
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Group {
+            switch state {
+            case .waiting: Circle().strokeBorder(.tertiary, lineWidth: 1.75)
+            case .working:
+                if reduceMotion { arc } else {
+                    arc.phaseAnimator([0.0, 360.0]) { ring, angle in ring.rotationEffect(.degrees(angle)) } animation: { $0 == 0 ? nil : .linear(duration: 1.1) }
                 }
-            }
-            Button("Add a Mac", systemImage: "plus") { isAdding = true }
-        } label: {
-            Label {
-                Text("Switch Mac")
-            } icon: {
-                if current.isOnline {
-                    // The bar draws an image at its own size, whatever frame it has.
-                    Image(decorative: "NarwhalBar")
-                } else {
-                    Image(systemName: "desktopcomputer.trianglebadge.exclamationmark")
-                }
+            case .blocked: symbol("minus.circle").foregroundStyle(.secondary)
+            case .done: symbol("checkmark.circle").foregroundStyle(.secondary)
+            case .failed: symbol("exclamationmark.circle").foregroundStyle(Theme.danger)
             }
         }
-        .sheet(isPresented: $isAdding) { AddMacView() }
+        .frame(width: size, height: size)
     }
+
+    private var arc: some View { Circle().inset(by: 1).trim(from: 0, to: 0.78).stroke(Theme.secondaryLabel, style: .init(lineWidth: 1.75, lineCap: .round)) }
+    private func symbol(_ name: String) -> some View { Image(systemName: name).resizable().scaledToFit() }
 }
 
 struct CopyButton: View {

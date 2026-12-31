@@ -25,15 +25,35 @@ struct RootView: View {
 struct MacView: View {
     let session: MacSession
     @State private var router = Router()
+    @Environment(\.horizontalSizeClass) private var width
 
     var body: some View {
-        TabView(selection: $router.tab) {
-            Tab("Chats", systemImage: "bubble.left.and.text.bubble.right", value: AppTab.chats) { ChatsTab() }
-                .badge(session.requests.count)
-            Tab("Projects", systemImage: "folder", value: AppTab.projects) { ProjectsTab() }
-            Tab("Manage", systemImage: "slider.horizontal.3", value: AppTab.manage) { ManageTab() }
+        TwoColumns(selection: router.place, needsRoom: router.isShowingActivity) {
+            Sidebar(selection: $router.place)
+        } detail: {
+            switch router.place {
+            case .chat(let route): ChatScreen(session: session, route: route).id(route)
+            case .projects: ProjectsView()
+            case nil: NothingOpen()
+            }
         }
+        // Over the chat the panel is a sheet, which should not follow to the next chat.
+        .onChange(of: router.place) { if width == .compact { router.isShowingActivity = false } }
+        .sheet(isPresented: $router.isShowingSettings) { SettingsSheet() }
         .environment(session)
         .environment(router)
+    }
+}
+
+private struct NothingOpen: View {
+    var body: some View {
+        ContentUnavailableView {
+            VStack(spacing: 12) {
+                Narwhal(width: 56, relativeTo: .title2)
+                Text("No chat open").font(.title3.weight(.medium))
+            }
+            .foregroundStyle(Theme.label)
+        } description: { Text("Choose a chat or start a new one.") }
+        .emptyCanvas()
     }
 }

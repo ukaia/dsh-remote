@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct ProjectsTab: View {
+struct ProjectsView: View {
     @Environment(MacSession.self) private var session
     @Environment(Router.self) private var router
     @State private var isAdding = false
@@ -8,18 +8,14 @@ struct ProjectsTab: View {
 
     var body: some View {
         @Bindable var router = router
-        TwoColumns(selection: router.projectID) {
-            List(session.projects, selection: $router.projectID) { project in
+        NavigationStack(path: $router.projectPath) {
+            List(session.projects) { project in
                 NavigationLink(value: project.id) {
-                    HStack {
-                        Label {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(project.title).lineLimit(1)
-                                Text(session.shortPath(project.path)).font(.footnote).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                            }
-                        } icon: { Image(systemName: "folder") }
-                        Spacer()
-                        Text(session.chatsByProject[project.id]?.count ?? 0, format: .number).foregroundStyle(.secondary).monospacedDigit()
+                    HStack(spacing: 14) {
+                        ProjectIcon(projectID: project.id).frame(width: 24)
+                        Text(project.title).lineLimit(1)
+                        Spacer(minLength: 8)
+                        if let latest = session.chatsByProject[project.id]?.first { ChatState(chat: latest) }
                     }
                 }
             }
@@ -29,19 +25,17 @@ struct ProjectsTab: View {
                     if session.isOnline, !session.hasLoadedProjects { ProgressView() } else if session.isOnline { ContentUnavailableView("No projects", systemImage: "folder", description: Text("Add a folder from your Mac to start working in it.")) } else { ConnectionNotice().padding() }
                 }
             }
-            .navigationTitle("Projects")
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) { MacMenu() }
-                ToolbarItem(placement: .topBarTrailing) { Button("Add Project", systemImage: "plus") { isAdding = true }.disabled(!session.isOnline) }
+            .navigationTitle("Projects").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Add Project", systemImage: "plus") { isAdding = true }.disabled(!session.isOnline) } }
+            .navigationDestination(for: String.self) { id in
+                if let project = session.projects.first(where: { $0.id == id }) {
+                    ProjectView(project: project)
+                } else {
+                    ContentUnavailableView("This project was removed", systemImage: "folder").emptyCanvas()
+                }
             }
             .sheet(isPresented: $isAdding) {
-                FolderPicker { path in runner.run { router.projectID = try await session.addProject(path: path) } }
-            }
-        } detail: {
-            if let project = session.projects.first(where: { $0.id == router.projectID }) {
-                NavigationStack { ProjectView(project: project) }.id(project.id)
-            } else {
-                ContentUnavailableView("No project selected", systemImage: "folder").emptyCanvas()
+                FolderPicker { path in runner.run { router.projectPath = [try await session.addProject(path: path)] } }
             }
         }
         .errorAlert(runner)
@@ -56,17 +50,16 @@ private struct ProjectView: View {
     @State private var isRenaming = false
     @State private var isRemoving = false
     @State private var isArchiving = false
+    @State private var isPickingIcon = false
     @State private var title = ""
 
     var body: some View {
         List {
             Section {
-                Button("New Chat", systemImage: "square.and.pencil") { router.open(.new(in: project.id)) }
+                Button { router.open(.new(in: project.id)) } label: { Label("New Chat", systemImage: "square.and.pencil").foregroundStyle(Theme.label) }
                 if let chat = chats.first {
-                    NavigationLink { FileListView(scopeID: chat.id, path: project.path, title: project.title) } label: { Label("Files", systemImage: "folder") }
+                    NavigationLink { FileListView(scopeID: chat.id, path: project.path, title: project.title) } label: { Label("Files", systemImage: "folder").foregroundStyle(Theme.label) }
                 }
-            } footer: {
-                Text(session.shortPath(project.path)).textSelection(.enabled)
             }
             Section("Chats") {
                 ForEach(chats) { chat in
@@ -74,7 +67,7 @@ private struct ProjectView: View {
                         HStack {
                             Text(chat.displayTitle).lineLimit(1).foregroundStyle(.primary)
                             Spacer()
-                            if chat.isRunning { ProgressView().controlSize(.small) } else { Text(chat.updatedAt, format: .relative(presentation: .named, unitsStyle: .abbreviated)).font(.footnote).foregroundStyle(.secondary) }
+                            ChatState(chat: chat)
                         }
                         .contentShape(.rect)
                     }
@@ -84,11 +77,17 @@ private struct ProjectView: View {
             }
         }
         .listCanvas()
-        .navigationTitle(project.title)
+        .navigationTitle(project.title).navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .principal) { TitlePill(title: project.title, projectID: project.id) } }
+        .sheet(isPresented: $isPickingIcon) { ProjectIconPicker(project: project) }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu("More", systemImage: "ellipsis") {
-                    Button("Rename", systemImage: "pencil") { title = project.title; isRenaming = true }
+                    Section(session.shortPath(project.path)) {
+                        Button("Copy Path", systemImage: "square.on.square") { UIPasteboard.general.string = project.path }
+                        Button("Rename", systemImage: "pencil") { title = project.title; isRenaming = true }
+                        Button("Change Icon", systemImage: "paintpalette") { isPickingIcon = true }
+                    }
                     Button("Archive All Chats", systemImage: "archivebox") { isArchiving = true }.disabled(chats.isEmpty)
                     Button("Remove Project", systemImage: "minus.circle", role: .destructive) { isRemoving = true }
                 }

@@ -56,7 +56,7 @@ struct ModelsView: View {
                             Button { key = ""; editing = provider } label: {
                                 LabeledContent {
                                     Text(provider.reference == nil ? "Account" : !provider.hasKey ? "No key" : provider.isRemovable ? "Key set" : "Key from your Mac")
-                                } label: { Text(provider.name).foregroundStyle(.primary) }
+                                } label: { Text(provider.name).foregroundStyle(Theme.label) }
                             }
                             .disabled(provider.reference == nil || !provider.isWritable)
                         }

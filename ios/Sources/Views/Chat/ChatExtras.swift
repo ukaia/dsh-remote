@@ -65,87 +65,9 @@ struct ChatDetailsView: View {
     }
 }
 
-struct SubagentsView: View {
+struct JobOutputView: View {
     let chatID: String
-    @Environment(MacSession.self) private var session
-
-    var body: some View {
-        let agents = session.subagents(of: chatID)
-        List(agents) { agent in
-            NavigationLink { ChatScreen(session: session, route: .chat(agent.id)) } label: {
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(agent.displayTitle).lineLimit(2)
-                        if !agent.preview.isEmpty { Text(agent.preview).font(.footnote).foregroundStyle(.secondary).lineLimit(1) }
-                    }
-                    Spacer()
-                    if agent.isRunning { ProgressView().controlSize(.small) }
-                }
-            }
-        }
-        .listCanvas()
-        .overlay { if agents.isEmpty { ContentUnavailableView("No subagents", systemImage: "person.2", description: Text("When DSH splits work between agents, their chats appear here.")) } }
-        .navigationTitle("Subagents").navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-struct JobsView: View {
-    let chatID: String
-    @Environment(MacSession.self) private var session
-    @State private var jobs: [Job]?
-    @State private var runner = ActionRunner()
-
-    struct Job: Identifiable, Hashable {
-        var id: String
-        var label: String
-        var status: String
-        var startedAt: Date?
-
-        init?(_ job: JSON) {
-            guard let id = job.id.string else { return nil }
-            self.id = id
-            label = job.description.string ?? job.label.string ?? id
-            status = job.status.string ?? ""
-            startedAt = job.startedAt.date
-        }
-    }
-
-    var body: some View {
-        List(jobs ?? []) { job in
-            NavigationLink { JobOutputView(chatID: chatID, job: job) } label: {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(job.label).lineLimit(2)
-                    HStack {
-                        Text(job.status.localizedCapitalized)
-                        if let date = job.startedAt { Text(date, format: .relative(presentation: .named)) }
-                    }
-                    .font(.footnote).foregroundStyle(.secondary)
-                }
-            }
-            .swipeActions {
-                if job.status == "running" { Button("Stop", systemImage: "stop", role: .destructive) { runner.run { try await session.call("job/kill", ["request": ["sessionId": JSON(chatID), "jobId": JSON(job.id)]]) } } }
-            }
-        }
-        .listCanvas()
-        .overlay {
-            if jobs == nil { ProgressView() } else if jobs?.isEmpty == true { ContentUnavailableView("No background tasks", systemImage: "gearshape.2", description: Text("Commands and subagents that run in the background appear here.")) }
-        }
-        .navigationTitle("Background Tasks").navigationBarTitleDisplayMode(.inline)
-        .errorAlert(runner)
-        .task {
-            do {
-                guard let stream = try await session.connection?.open("job/list", ["request": ["sessionId": JSON(chatID)]]) else { return }
-                for try await frame in stream.items where frame.type.string == "rows" {
-                    jobs = frame.jobs.array.compactMap(Job.init)
-                }
-            } catch is CancellationError {} catch { runner.error = error.localizedDescription; jobs = jobs ?? [] }
-        }
-    }
-}
-
-private struct JobOutputView: View {
-    let chatID: String
-    let job: JobsView.Job
+    let job: BackgroundTask
     @Environment(MacSession.self) private var session
     @State private var output = ""
 

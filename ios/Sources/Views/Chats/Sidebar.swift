@@ -1,0 +1,446 @@
+import SwiftUI
+
+enum ChatGrouping: String { case recent, project }
+
+/// Every chat, the way to Projects, and a row of controls at the bottom within reach of a thumb.
+struct Sidebar: View {
+    @Environment(MacSession.self) private var session
+    @Binding var selection: Place?
+    @AppStorage("sidebarGrouping") private var grouping = ChatGrouping.recent
+    @AppStorage("isPinnedCollapsed") private var isPinnedCollapsed = false
+    @State private var search = ChatSearch()
+    @State private var runner = ActionRunner()
+    @State private var isShowingArchive = false
+    @State private var isShowingMacs = false
+    @Environment(\.isSplit) private var isSplit
+    @Environment(Router.self) private var router
+
+    var body: some View {
+        List(selection: $selection) {
+            if !session.isOnline { ConnectionNotice().padding(.vertical, 8).sidebarRow() }
+            if search.isActive {
+                SearchResults(search: search, selection: router.openPlace)
+            } else {
+                NavigationLink(value: Place.projects) {
+                    Label { Text("Projects") } icon: { Image(systemName: "folder").foregroundStyle(Theme.label) }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }
+                .sidebarRow(isSelected: router.openPlace == .projects)
+                WaitingSection(selection: router.openPlace)
+                if !session.pinnedChats.isEmpty {
+                    SidebarHeader("Pinned") {
+                        Button(isPinnedCollapsed ? "Show Pinned" : "Hide Pinned", systemImage: "chevron.down") { withAnimation(.snappy) { isPinnedCollapsed.toggle() } }
+                            .rotationEffect(.degrees(isPinnedCollapsed ? -90 : 0))
+                    }
+                    if !isPinnedCollapsed { ChatRows(chats: session.pinnedChats, runner: runner, selection: router.openPlace) }
+                }
+                chats
+            }
+        }
+        .listStyle(.plain)
+        .environment(\.defaultMinListRowHeight, 0)
+        .scrollContentBackground(.hidden).background(Theme.sidebar, ignoresSafeAreaEdges: .all)
+        .scrollDismissesKeyboard(.immediately)
+        .scrollEdgeEffectStyle(.soft, for: .all)
+        .safeAreaBar(edge: .bottom) { SidebarBar(query: $search.query, selection: $selection) }
+        .overlay(alignment: .trailing) {
+            if isSplit { Rectangle().fill(Theme.outline).frame(width: 0.5).ignoresSafeArea().allowsHitTesting(false) }
+        }
+        .overlay {
+            if session.isOnline, session.hasLoadedChats, session.recentChats.isEmpty, !search.isActive {
+                ContentUnavailableView("No chats yet", systemImage: "bubble.left", description: Text("Start a chat to put DSH to work."))
+            }
+        }
+        .navigationTitle(session.name)
+        .toolbarTitleDisplayMode(.inline)
+        .task(id: search.query) { await search.run(in: session) }
+        .toolbar { ToolbarItem(placement: .principal) { Wordmark { isShowingMacs = true } } }
+        .sheet(isPresented: $isShowingMacs) { MacsSheet() }
+        .sheet(isPresented: $isShowingArchive) { ArchivedChatsView() }
+        .errorAlert(runner)
+    }
+
+    @ViewBuilder private var chats: some View {
+        switch grouping {
+        case .recent:
+            SidebarHeader("Recents") { viewOptions }
+            ChatRows(chats: session.recentChats.filter { !session.pinnedIDs.contains($0.id) }, runner: runner, selection: router.openPlace)
+        case .project:
+            SidebarHeader("Chats by Project") { viewOptions }
+            ForEach(session.projects) { project in
+                if let chats = session.chatsByProject[project.id] {
+                    SidebarHeader(verbatim: project.title)
+                    ChatRows(chats: chats, runner: runner, limit: 6, selection: router.openPlace)
+                }
+            }
+            if !session.looseChats.isEmpty {
+                SidebarHeader("No Project")
+                ChatRows(chats: session.looseChats, runner: runner, limit: 6, selection: router.openPlace)
+            }
+        }
+    }
+
+    private var viewOptions: some View {
+        Menu("View Options", systemImage: "line.3.horizontal.decrease") {
+            Picker("Group by", selection: $grouping) {
+                Label("By Date", systemImage: "clock").tag(ChatGrouping.recent)
+                Label("By Project", systemImage: "folder").tag(ChatGrouping.project)
+            }
+            Button("Archived Chats", systemImage: "archivebox") { isShowingArchive = true }
+        }
+    }
+}
+
+/// The narwhal and the Mac's name, where DSH shows its own mark. Opens the list of Macs.
+private struct Wordmark: View {
+    let open: () -> Void
+    @Environment(MacSession.self) private var session
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 8) {
+                Narwhal(width: 30, relativeTo: .headline)
+                Text(session.name).font(.headline).lineLimit(1)
+                if !session.isOnline { StatusDot(status: session.status) }
+            }
+            .foregroundStyle(Theme.label).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
+        }
+        .buttonStyle(.plain).dynamicTypeSize(...DynamicTypeSize.xLarge).accessibilityHint("Shows your Macs")
+    }
+}
+
+private struct SidebarHeader<Accessory: View>: View {
+    let title: Text
+    @ViewBuilder let accessory: Accessory
+
+    init(_ title: LocalizedStringKey, @ViewBuilder accessory: () -> Accessory) {
+        self.title = Text(title)
+        self.accessory = accessory()
+    }
+
+    var body: some View {
+        HStack {
+            title.font(.footnote.weight(.medium)).foregroundStyle(.secondary).lineLimit(1).accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 8)
+            accessory.labelStyle(.iconOnly).buttonStyle(.plain).font(.footnote.weight(.medium)).foregroundStyle(.secondary)
+                .frame(minWidth: 32, minHeight: 32).contentShape(.rect)
+        }
+        .padding(.top, 14)
+        .sidebarRow()
+    }
+}
+
+extension SidebarHeader where Accessory == EmptyView {
+    init(_ title: LocalizedStringKey) { self.init(title) { EmptyView() } }
+    init(verbatim title: String) { self.title = Text(verbatim: title); accessory = EmptyView() }
+}
+
+private extension View {
+    /// One flat row. The choice shows as a softly rounded fill, inset from the edges.
+    func sidebarRow(isSelected: Bool = false) -> some View {
+        modifier(SidebarRow(isSelected: isSelected))
+    }
+}
+
+private struct SidebarRow: ViewModifier {
+    let isSelected: Bool
+    @Environment(\.isSplit) private var isSplit
+
+    func body(content: Content) -> some View {
+        content
+            .navigationLinkIndicatorVisibility(.hidden)
+            .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
+            .listRowSeparator(.hidden)
+            .listRowBackground(
+                RoundedRectangle(cornerRadius: Theme.Radius.medium).fill(isSelected && isSplit ? Theme.selection : .clear).padding(.horizontal, 8)
+            )
+    }
+}
+
+/// Settings, search and New Chat. The list fades out beneath them.
+private struct SidebarBar: View {
+    @Binding var query: String
+    @Binding var selection: Place?
+    @Environment(Router.self) private var router
+    @FocusState private var isFocused: Bool
+
+    private var isSearching: Bool { isFocused || !query.isEmpty }
+
+    var body: some View {
+        GlassEffectContainer(spacing: 8) {
+            HStack(spacing: 8) {
+                if !isSearching {
+                    Button { router.isShowingSettings = true } label: {
+                        Label("Settings", systemImage: "gearshape").labelStyle(.iconOnly).font(.body.weight(.medium)).frame(width: 44, height: 44).contentShape(.circle)
+                    }
+                    .buttonStyle(.plain).glassEffect(.regular.interactive(), in: .circle)
+                }
+                HStack(spacing: 6) {
+                    TextField("Search", text: $query, prompt: Text("Search")).focused($isFocused).submitLabel(.search).autocorrectionDisabled()
+                    if isSearching {
+                        Button("Cancel Search", systemImage: "xmark.circle.fill") { query = ""; isFocused = false }
+                            .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.horizontal, 16).frame(minHeight: 44).contentShape(.capsule).onTapGesture { isFocused = true }
+                .glassEffect(.regular.interactive(), in: .capsule)
+                if !isSearching { NewChatButton(selection: $selection) }
+            }
+        }
+        .foregroundStyle(Theme.label)
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .animation(.snappy, value: isSearching)
+    }
+}
+
+private struct NewChatButton: View {
+    @Environment(MacSession.self) private var session
+    @Environment(Router.self) private var router
+    @Binding var selection: Place?
+
+    var body: some View {
+        Menu {
+            ForEach(session.projects) { project in
+                Button(project.title, systemImage: "folder") { selection = .chat(.new(in: project.id)) }
+            }
+            Divider()
+            Button("Without a Project", systemImage: "bubble.left") { selection = .chat(.new(in: nil)) }
+        } label: {
+            Label("New Chat", systemImage: "square.and.pencil").labelStyle(.iconOnly).font(.body.weight(.semibold))
+                .foregroundStyle(Theme.onFill).frame(width: 44, height: 44).background(Theme.label, in: .circle)
+        } primaryAction: {
+            selection = .chat(.new(in: currentProject))
+        }
+        .buttonStyle(.plain)
+        .disabled(!session.isOnline).opacity(session.isOnline ? 1 : 0.4)
+    }
+
+    /// The project in use, so a new chat usually starts in the right place.
+    private var currentProject: String? {
+        if case .chat(.chat(let id))? = router.openPlace { return session.project(containing: id)?.id }
+        return session.recentChats.lazy.compactMap { session.project(containing: $0.id)?.id }.first ?? session.projects.first?.id
+    }
+}
+
+/// Approvals and questions from every chat, first in the list.
+private struct WaitingSection: View {
+    let selection: Place?
+    @Environment(MacSession.self) private var session
+
+    var body: some View {
+        if !session.requests.isEmpty {
+            SidebarHeader("Waiting for you")
+            ForEach(session.requests) { request in
+                NavigationLink(value: Place.chat(id: request.chatID)) { WaitingRow(request: request).padding(.vertical, 8) }
+                    .sidebarRow()
+            }
+        }
+    }
+}
+
+private struct WaitingRow: View {
+    let request: PendingRequest
+    @Environment(MacSession.self) private var session
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: isApproval ? "hand.raised.fill" : "questionmark.bubble.fill").foregroundStyle(Theme.warning).font(.title3)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(session.chats[request.chatID]?.displayTitle ?? "Chat").font(.headline).lineLimit(1)
+                Text(detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+            }
+        }
+    }
+
+    private var isApproval: Bool { if case .approval = request.kind { true } else { false } }
+
+    private var detail: String {
+        switch request.kind {
+        case .approval(_, let reason): reason
+        case .questions(let questions): questions.first?.text ?? ""
+        }
+    }
+}
+
+/// The first chats of a group, and a way to the rest.
+private struct ChatRows: View {
+    let chats: [ChatSummary]
+    let runner: ActionRunner
+    var limit = 50
+    let selection: Place?
+    @State private var extra = 0
+
+    var body: some View {
+        ForEach(chats.prefix(limit + extra)) { chat in
+            ChatRow(chat: chat, runner: runner, isSelected: selection == .chat(id: chat.id))
+        }
+        if chats.count > limit + extra {
+            Button("Show More") { extra += 100 }.font(.subheadline).foregroundStyle(.secondary).buttonStyle(.plain)
+                .frame(minHeight: 44).sidebarRow()
+        }
+    }
+}
+
+private struct ChatRow: View {
+    let chat: ChatSummary
+    let runner: ActionRunner
+    let isSelected: Bool
+    @Environment(MacSession.self) private var session
+    @State private var isRenaming = false
+    @State private var title = ""
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    var body: some View {
+        NavigationLink(value: Place.chat(id: chat.id)) {
+            let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 8))
+            layout {
+                Text(chat.displayTitle).fontWeight(chat.isUnread ? .semibold : .regular).lineLimit(textSize.isAccessibilitySize ? 3 : 1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                ChatState(chat: chat)
+            }
+            .padding(.vertical, 6).frame(minHeight: 44)
+        }
+        .sidebarRow(isSelected: isSelected)
+        .swipeActions(edge: .trailing) {
+            Button("Archive", systemImage: "archivebox") { runner.run { try await session.archive(chat.id) } }.tint(.orange)
+        }
+        .swipeActions(edge: .leading) {
+            Button(isPinned ? "Unpin" : "Pin", systemImage: isPinned ? "pin.slash" : "pin") { runner.run { try await session.setPinned(!isPinned, chatID: chat.id) } }.tint(.accentColor)
+        }
+        .contextMenu {
+            Button(isPinned ? "Unpin" : "Pin", systemImage: isPinned ? "pin.slash" : "pin") { runner.run { try await session.setPinned(!isPinned, chatID: chat.id) } }
+            Button("Rename", systemImage: "pencil") { title = chat.title; isRenaming = true }
+            if !chat.isUnread { Button("Mark as Unread", systemImage: "circle.badge") { runner.run { try await session.markUnread(chat.id) } } }
+            Button("Duplicate", systemImage: "arrow.triangle.branch") { runner.run { _ = try await session.fork(chat.id) } }
+            Button("Archive", systemImage: "archivebox") { runner.run { try await session.archive(chat.id) } }
+        }
+        .alert("Rename Chat", isPresented: $isRenaming) {
+            TextField("Title", text: $title)
+            Button("Cancel", role: .cancel) {}
+            Button("Rename") { runner.run { try await session.rename(chat.id, to: title) } }.disabled(title.isEmpty)
+        }
+    }
+
+    private var isPinned: Bool { session.pinnedIDs.contains(chat.id) }
+}
+
+/// The one thing worth knowing about a chat in the list: that it works, failed or
+/// has news, and otherwise when it was last used.
+struct ChatState: View {
+    let chat: ChatSummary
+
+    var body: some View {
+        if chat.isRunning {
+            StateRing(state: .working).accessibilityLabel("Working")
+        } else if chat.isUnread {
+            Circle().fill(Theme.link).frame(width: 9, height: 9).accessibilityLabel("Unread")
+        } else if chat.hasFailed {
+            Image(systemName: "exclamationmark.circle").font(.footnote).foregroundStyle(Theme.danger).accessibilityLabel("Stopped with an error")
+        } else {
+            ShortTime(date: chat.updatedAt)
+        }
+    }
+}
+
+/// Full-text search runs on the Mac.
+@MainActor @Observable
+final class ChatSearch {
+    struct Hit: Identifiable, Hashable {
+        var id: String
+        var title: String
+        var snippet: AttributedString
+    }
+
+    var query = ""
+    private(set) var hits: [Hit] = []
+    private(set) var isSearching = false
+    private(set) var error: String?
+
+    var isActive: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    func run(in session: MacSession) async {
+        error = nil
+        guard isActive else { hits = []; return }
+        isSearching = true
+        try? await Task.sleep(for: .milliseconds(200))
+        guard !Task.isCancelled, let connection = session.connection else { return }
+        do {
+            let stream = try await connection.open("session/searchStream", ["request": ["query": JSON(query)]])
+            var found: [Hit] = []
+            for try await frame in stream.items where frame.type.string == "matches" {
+                for item in frame.items.array {
+                    guard let id = item.sessionId.string, !found.contains(where: { $0.id == id }) else { continue }
+                    found.append(Hit(id: id, title: item.title.string ?? "Chat", snippet: Self.highlight(item)))
+                }
+                hits = found
+            }
+            if !Task.isCancelled { hits = found; isSearching = false }
+        } catch {
+            if !Task.isCancelled { self.error = error.localizedDescription; isSearching = false }
+        }
+    }
+
+    /// DSH counts highlight positions in UTF-16 units.
+    private static func highlight(_ item: JSON) -> AttributedString {
+        let text = item.snippet.string ?? ""
+        let styled = NSMutableAttributedString(string: text)
+        for range in item.highlights.array {
+            guard let start = range.start.int, let end = range.end.int, start >= 0, end > start, end <= styled.length else { continue }
+            styled.addAttribute(.inlinePresentationIntent, value: InlinePresentationIntent.stronglyEmphasized.rawValue, range: NSRange(location: start, length: end - start))
+        }
+        return (try? AttributedString(styled, including: \.foundation)) ?? AttributedString(text)
+    }
+}
+
+private struct SearchResults: View {
+    let search: ChatSearch
+    let selection: Place?
+
+    var body: some View {
+        if let error = search.error {
+            Text(error).foregroundStyle(.secondary).sidebarRow()
+        } else if search.hits.isEmpty {
+            Group {
+                if search.isSearching { HStack { ProgressView(); Text("Searching…").foregroundStyle(.secondary) } } else { ContentUnavailableView.search(text: search.query) }
+            }
+            .sidebarRow()
+        } else {
+            ForEach(search.hits) { hit in
+                NavigationLink(value: Place.chat(id: hit.id)) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(hit.title).lineLimit(1)
+                        Text(hit.snippet).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                    .padding(.vertical, 8)
+                }
+                .sidebarRow(isSelected: selection == .chat(id: hit.id))
+            }
+        }
+    }
+}
+
+private struct ArchivedChatsView: View {
+    @Environment(MacSession.self) private var session
+    @Environment(Router.self) private var router
+    @Environment(\.dismiss) private var dismiss
+    @State private var runner = ActionRunner()
+
+    var body: some View {
+        NavigationStack {
+            List(session.archivedChats) { chat in
+                Button { router.open(.chat(chat.id)); dismiss() } label: {
+                    VStack(alignment: .leading) {
+                        Text(chat.displayTitle).foregroundStyle(.primary).lineLimit(1)
+                        Text(session.shortPath(chat.directory)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+                .swipeActions { Button("Restore", systemImage: "arrow.uturn.backward") { runner.run { try await session.unarchive(chat.id) } }.tint(.green) }
+            }
+            .listCanvas()
+            .overlay { if session.archivedChats.isEmpty { ContentUnavailableView("No archived chats", systemImage: "archivebox") } }
+            .navigationTitle("Archived Chats").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", systemImage: "checkmark") { dismiss() } } }
+            .errorAlert(runner)
+        }
+    }
+}

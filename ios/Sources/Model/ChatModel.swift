@@ -70,6 +70,8 @@ final class ChatModel: Identifiable {
         session.drafts[Self.draftKey(chatID, projectID)] = draft.isEmpty && attachments.isEmpty ? nil : UnsentMessage(text: draft, attachments: attachments)
     }
 
+    /// A message the outline asked the transcript to show.
+    var outlineTarget: String?
     var summary: ChatSummary? { chatID.flatMap { session.chats[$0] } }
     var isRunning: Bool { summary?.isRunning ?? false }
     var model: ModelChoice? { summary?.model ?? draftModel ?? session.defaultModel }
@@ -88,10 +90,11 @@ final class ChatModel: Identifiable {
         following?.cancel()
         guard let chatID, let connection else { return }
         Task { await loadCommands() }
+        let address = address(of: chatID)
         following = Task { [weak self, builder] in
             do {
                 let stream = try await connection.open("session/follow", ["request": [
-                    "address": ["kind": "session", "sessionId": JSON(chatID)],
+                    "address": address,
                     "maxMessages": 200, "turnWindow": ["minMessages": 50, "minTurns": 2],
                     "assistantStream": true, "activate": true,
                 ]])
@@ -104,6 +107,12 @@ final class ChatModel: Identifiable {
                 if !Task.isCancelled, let self, connection === session.connection { loadError = error.localizedDescription }
             }
         }
+    }
+
+    /// DSH reads a subagent's chat only by way of the chat that started it.
+    private func address(of chatID: String) -> JSON {
+        guard let summary = session.chats[chatID], summary.isSubagent, let parent = summary.parentID else { return ["kind": "session", "sessionId": JSON(chatID)] }
+        return ["kind": "subagent", "parentSessionId": JSON(parent), "childSessionId": JSON(chatID), "mode": "unknown"]
     }
 
     deinit { following?.cancel() }
@@ -121,7 +130,7 @@ final class ChatModel: Identifiable {
         isLoadingOlder = true
         defer { isLoadingOlder = false }
         guard let page = try? await session.call("session/events", ["request": [
-            "address": ["kind": "session", "sessionId": JSON(chatID)], "beforeSeq": JSON(before),
+            "address": address(of: chatID), "beforeSeq": JSON(before),
             "maxMessages": 200, "turnWindow": ["minMessages": 50, "minTurns": 2],
         ]]) else { return }
         await builder.prepend(page)

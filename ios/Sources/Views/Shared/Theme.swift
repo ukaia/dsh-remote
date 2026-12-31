@@ -6,6 +6,9 @@ import UIKit
 enum Theme {
     static let base = color(0xFFFFFF, 0x151517)
     static let canvas = color(0xF5F6F7, 0x151517)
+    /// Half a step from the page, so the two columns read as separate without a hard edge.
+    static let sidebar = color(0xF7F8F9, 0x1C1C1F)
+    static let selection = color(0xE9EBEE, 0x2E2E32)
     static let raised = color(0xFFFFFF, 0x2C2C2E)
     static let inset = color(0xF5F6F7, 0x353638)
     static let bubble = color(0xEDF3FE, 0x2C2C2E)
@@ -19,6 +22,8 @@ enum Theme {
     /// Text and symbols on top of `label` or the accent color.
     static let onFill = color(0xFFFFFF, 0x0F1115)
 
+    /// Blue is kept for what is new and for links.
+    static let link = color(0x4D6BFE, 0x7AAAFF)
     static let success = color(0x22C55E, 0x22C55E)
     static let warning = color(0xF59E0B, 0xF59E0B)
     static let danger = color(0xEC1313, 0xF25A5A)
@@ -93,6 +98,7 @@ extension View {
 
     func listCanvas() -> some View {
         scrollContentBackground(.hidden).background(Theme.canvas)
+            .listItemTint(Theme.secondaryLabel)
     }
 
     /// The side of a two-column screen where nothing is chosen yet.

@@ -5,7 +5,8 @@ struct ChatScreen: View {
     @Environment(MacSession.self) private var session
     @State private var runner = ActionRunner()
     @State private var height: CGFloat = 600
-    @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.isSplit) private var isSplit
+    @Environment(Router.self) private var router
 
     init(session: MacSession, route: ChatRoute) {
         switch route {
@@ -21,13 +22,62 @@ struct ChatScreen: View {
             .safeAreaInset(edge: .bottom, spacing: 0) { ChatFooter(chat: chat, runner: runner).environment(\.requestHeight, max(90, height * 0.36)) }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
             .background(Theme.base)
-            .navigationTitle(chat.summary?.displayTitle ?? String(localized: "New chat"))
+            .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ChatToolbar(chat: chat, runner: runner) }
-            .toolbarVisibility(width == .compact ? .hidden : .automatic, for: .tabBar)
+            .toolbar {
+                ToolbarItem(placement: .principal) { ChatTitle(title: title, project: project, isBesideList: isSplit) }
+                ChatToolbar(chat: chat, runner: runner, isInProject: project != nil)
+            }
+            .inspector(isPresented: Bindable(router).isShowingActivity) {
+                // A hidden panel would still add its close button to the chat's bar.
+                Group { if router.isShowingActivity { ActivityPanel(chat: chat, project: project) } }
+                    .inspectorColumnWidth(min: 260, ideal: 320, max: 380)
+                    .presentationDetents([.medium, .large])
+            }
             .onChange(of: FollowKey(chatID: chat.chatID, connection: session.connection.map(ObjectIdentifier.init)), initial: true) { chat.follow(session.connection) }
+            .onChange(of: chat.chatID) { router.startedChatID = chat.chatID }
             .onChange(of: chat.summary?.isUnread, initial: true) { if let summary = chat.summary { session.markRead(summary) } }
             .errorAlert(runner)
+    }
+
+    private var title: String { chat.summary?.displayTitle ?? String(localized: "New chat") }
+    private var project: Project? {
+        if let id = chat.chatID, let project = session.project(containing: id) { return project }
+        return session.projects.first { $0.id == chat.projectID }
+    }
+}
+
+/// A chat in a project floats under the project's icon and name. Any other chat has no
+/// title of its own beside the list, where its row is highlighted already.
+private struct ChatTitle: View {
+    let title: String
+    let project: Project?
+    let isBesideList: Bool
+
+    var body: some View {
+        if let project { TitlePill(title: project.title, subtitle: title, projectID: project.id) } else if !isBesideList { TitlePill(title: title) } else { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) }
+    }
+}
+
+struct TitlePill: View {
+    let title: String
+    var subtitle: String?
+    var projectID: String?
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if let projectID { ProjectIcon(projectID: projectID, isCircled: true) }
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.label)
+                if let subtitle { Text(subtitle).font(.caption).foregroundStyle(.secondary) }
+            }
+            .lineLimit(1)
+        }
+        .padding(.leading, projectID == nil ? 16 : 8).padding(.trailing, 16).frame(minHeight: 44)
+        .frame(maxWidth: 300).fixedSize(horizontal: true, vertical: false)
+        .glassEffect(.regular, in: .capsule)
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+        .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -52,15 +102,31 @@ struct TranscriptView: View {
         geometry.contentOffset.y + geometry.contentInsets.top + geometry.containerSize.height >= geometry.contentSize.height - distance
     }
 
+    /// The last answer of each finished turn, which is where the actions go.
+    private var turnEnds: Set<String> {
+        var ends: Set<String> = []
+        var last: String?
+        for item in chat.items {
+            switch item.content {
+            case .answer: last = item.id
+            case .prompt: if let last { ends.insert(last) }; last = nil
+            default: break
+            }
+        }
+        if let last, !chat.isRunning { ends.insert(last) }
+        return ends
+    }
+
     /// Marks the end of the chat, so jumps land there whatever the rows above measure.
     private static let end = "end"
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 18) {
+                LazyVStack(alignment: .leading, spacing: 22) {
                     if chat.hasMore { EarlierButton(chat: chat, isFollowing: $isFollowing) }
-                    ForEach(chat.items) { item in ChatItemView(item: item, chat: chat, runner: runner) }
+                    let ends = turnEnds
+                    ForEach(chat.items) { item in ChatItemView(item: item, chat: chat, runner: runner, endsTurn: ends.contains(item.id)) }
                     LiveTail(chat: chat, runner: runner)
                 }
                 .contentColors()
@@ -76,6 +142,7 @@ struct TranscriptView: View {
             // end, and a ScrollPosition set to an edge keeps moving past the composer.
             .defaultScrollAnchor(isFollowing ? .bottom : .top, for: .sizeChanges)
             .defaultScrollAnchor(.top, for: .alignment)
+            .scrollEdgeEffectStyle(.soft, for: .all)
             .scrollDismissesKeyboard(.interactively)
             .onScrollGeometryChange(for: Bool.self, of: { Self.isAtEnd($0) }) { _, atBottom in isAtBottom = atBottom }
             // A tap on the status bar leaves the end without a drag or a scroll phase.
@@ -113,6 +180,12 @@ struct TranscriptView: View {
             .onChange(of: chat.items.first?.id) { old, _ in
                 if !isFollowing, let old { proxy.scrollTo(old, anchor: .top) }
             }
+            .onChange(of: chat.outlineTarget) {
+                guard let target = chat.outlineTarget else { return }
+                chat.outlineTarget = nil
+                isFollowing = false
+                withAnimation { proxy.scrollTo(target, anchor: .top) }
+            }
             .onChange(of: chat.outgoing.count) { old, new in
                 guard new > old else { return }
                 isFollowing = true
@@ -144,7 +217,8 @@ private struct EmptyTranscript: View {
                 }
                 .foregroundStyle(Theme.label)
                 if let directory = chat.directory {
-                    Text("Working in \(session.shortPath(directory))").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    let name = session.projects.first { $0.path == directory }?.title ?? (directory as NSString).lastPathComponent
+                    Text("Working in \(name)").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 }
             }
             .padding(24)
@@ -204,31 +278,31 @@ private struct WorkingIndicator: View {
 private struct ChatToolbar: ToolbarContent {
     let chat: ChatModel
     let runner: ActionRunner
+    let isInProject: Bool
     @Environment(MacSession.self) private var session
     @Environment(Router.self) private var router
     @State private var sheet: ChatSheet?
+    @State private var isShowingUsage = false
     @State private var isRenaming = false
     @State private var title = ""
 
     var body: some ToolbarContent {
-        ToolbarItem(placement: .topBarTrailing) {
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            if isInProject {
+                Button { router.isShowingActivity.toggle() } label: {
+                    Label { Text("Project Activity") } icon: { ToolbarImage.activity(isWorking: hasActivity) }
+                }
+                .accessibilityValue(hasActivity ? Text("Working") : Text(verbatim: ""))
+            } else {
+                if chat.chatID != nil {
+                    Button { isShowingUsage = true } label: { Label { Text("Usage") } icon: { ToolbarImage.usage(chat.summary?.contextUse) } }
+                        .accessibilityValue(chat.summary?.contextUse.map { Text("\($0, format: .percent.precision(.fractionLength(0))) of context used") } ?? Text(verbatim: ""))
+                        .popover(isPresented: $isShowingUsage) { UsageView(chat: chat) }
+                }
+                Button("Macs", systemImage: session.isOnline ? "desktopcomputer" : "desktopcomputer.trianglebadge.exclamationmark") { sheet = .macs }
+            }
             Menu("More", systemImage: "ellipsis") {
-                if let id = chat.chatID {
-                    Section {
-                        Button("Details", systemImage: "info.circle") { sheet = .details }
-                        Button("Files", systemImage: "folder") { sheet = .files }
-                        Button("Terminal", systemImage: "terminal") { sheet = .terminal }
-                        Button("Subagents", systemImage: "person.2") { sheet = .subagents }
-                        Button("Background Tasks", systemImage: "gearshape.2") { sheet = .jobs }
-                    }
-                    Section {
-                        Button(isPinned(id) ? "Unpin" : "Pin", systemImage: isPinned(id) ? "pin.slash" : "pin") { runner.run { try await session.setPinned(!isPinned(id), chatID: id) } }
-                        Button("Rename", systemImage: "pencil") { title = chat.summary?.title ?? ""; isRenaming = true }
-                        Button("Duplicate", systemImage: "arrow.triangle.branch") { runner.run { router.open(.chat(try await session.fork(id))) } }
-                        Button("Compact History", systemImage: "arrow.down.right.and.arrow.up.left") { runner.run { try await chat.run(command: "/compact") } }
-                        Button("Archive", systemImage: "archivebox") { runner.run { try await session.archive(id); router.chat = nil } }
-                    }
-                } else {
+                if let id = chat.chatID { actions(id) } else {
                     Picker("Agent", selection: Binding { chat.draftPreset ?? session.defaultPreset ?? "" } set: { chat.draftPreset = $0 }) {
                         ForEach(session.agentPresets) { Text($0.name).tag($0.id) }
                     }
@@ -243,11 +317,53 @@ private struct ChatToolbar: ToolbarContent {
         }
     }
 
-    private func isPinned(_ id: String) -> Bool { session.pinnedIDs.contains(id) }
+    @ViewBuilder private func actions(_ id: String) -> some View {
+        let isPinned = session.pinnedIDs.contains(id)
+        let isSubagent = chat.summary?.isSubagent == true
+        Section(chat.summary?.displayTitle ?? "") {
+            Button("New Chat", systemImage: "square.and.pencil") { router.open(.new(in: session.project(containing: id)?.id)) }
+        }
+        if !isSubagent {
+            Section {
+                Button(isPinned ? "Unpin" : "Pin", systemImage: isPinned ? "pin.slash" : "pin") { runner.run { try await session.setPinned(!isPinned, chatID: id) } }
+            }
+        }
+        if let parent = chat.summary?.parentID { Button("Main Chat", systemImage: "arrow.turn.up.left") { router.open(.chat(parent)) } }
+        Section {
+            Button("Outline", systemImage: "list.bullet") { sheet = .outline }
+            Button("Goal and Details", systemImage: "target") { sheet = .details }
+            Button("Files", systemImage: "folder") { sheet = .files }
+            Button("Terminal", systemImage: "terminal") { sheet = .terminal }
+            if isInProject {
+                Button("Usage", systemImage: "gauge.with.dots.needle.33percent") { sheet = .usage }
+                Button("Macs", systemImage: "desktopcomputer") { sheet = .macs }
+            } else {
+                Button("Background Work", systemImage: "checklist") { router.isShowingActivity = true }
+            }
+        }
+        if !isSubagent {
+            Section {
+                Button("Rename", systemImage: "pencil") { title = chat.summary?.title ?? ""; isRenaming = true }
+                Button("Duplicate", systemImage: "arrow.triangle.branch") { runner.run { router.open(.chat(try await session.fork(id))) } }
+                Button("Compact History", systemImage: "arrow.down.right.and.arrow.up.left") { runner.run { try await chat.run(command: "/compact") } }
+            }
+            Section {
+                Button("Archive", systemImage: "archivebox", role: .destructive) { runner.run { try await session.archive(id); router.place = nil } }
+            }
+        }
+    }
+
+    /// Something works for this chat, or in another chat of its project.
+    private var hasActivity: Bool {
+        guard let id = chat.chatID else { return false }
+        if session.subagents(of: id).contains(where: \.isRunning) { return true }
+        guard let project = session.project(containing: id) else { return false }
+        return session.chatsByProject[project.id]?.contains { $0.id != id && $0.isRunning } ?? false
+    }
 }
 
 enum ChatSheet: String, Identifiable {
-    case details, files, terminal, subagents, jobs
+    case details, files, terminal, outline, usage, macs
     var id: String { rawValue }
 }
 
@@ -257,18 +373,52 @@ private struct ChatSheetView: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            Group {
-                switch sheet {
-                case .details: ChatDetailsView(chat: chat)
-                case .files:
-                    if let id = chat.chatID, let directory = chat.directory { FileListView(scopeID: id, path: directory, title: (directory as NSString).lastPathComponent) }
-                case .terminal: if let id = chat.chatID { TerminalScreen(chatID: id) }
-                case .subagents: if let id = chat.chatID { SubagentsView(chatID: id) }
-                case .jobs: if let id = chat.chatID { JobsView(chatID: id) }
+        switch sheet {
+        // These bring their own bar.
+        case .usage: UsageView(chat: chat)
+        case .macs: MacsSheet()
+        default:
+            NavigationStack {
+                Group {
+                    switch sheet {
+                    case .files:
+                        if let id = chat.chatID, let directory = chat.directory { FileListView(scopeID: id, path: directory, title: (directory as NSString).lastPathComponent) }
+                    case .terminal: if let id = chat.chatID { TerminalScreen(chatID: id) }
+                    case .outline: OutlineView(chat: chat)
+                    default: ChatDetailsView(chat: chat)
+                    }
                 }
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close", systemImage: "xmark") { dismiss() } } }
             }
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close", systemImage: "xmark") { dismiss() } } }
         }
+    }
+}
+
+/// Every message the person sent, to jump back to one.
+private struct OutlineView: View {
+    let chat: ChatModel
+    @Environment(\.dismiss) private var dismiss
+
+    private struct Entry: Identifiable { var id: String; var text: String; var date: Date? }
+
+    var body: some View {
+        let entries = chat.items.compactMap { item -> Entry? in
+            guard case .prompt(let text, _, let files) = item.content else { return nil }
+            return Entry(id: item.id, text: text.isEmpty ? files.first ?? String(localized: "Image") : text, date: item.date)
+        }
+        List(entries) { entry in
+            Button { chat.outlineTarget = entry.id; dismiss() } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    Text(entry.text).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                    if let date = entry.date { ShortTime(date: date) }
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+        }
+        .listCanvas()
+        .safeAreaInset(edge: .bottom) { if chat.hasMore { Text("Earlier messages appear here once they are loaded in the chat.").font(.footnote).foregroundStyle(.secondary).padding() } }
+        .overlay { if entries.isEmpty { ContentUnavailableView("Nothing sent yet", systemImage: "list.bullet") } }
+        .navigationTitle("Outline").navigationBarTitleDisplayMode(.inline)
     }
 }

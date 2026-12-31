@@ -57,7 +57,10 @@ final class ChatSummary: Identifiable {
     private(set) var todos: [TodoEntry] = []
     private(set) var goal: Goal?
     private(set) var isPlanning = false
+    /// How full the context is. Nil when the provider names no limit for the model.
     private(set) var contextUse: Double?
+    private(set) var contextTokens: Int?
+    private(set) var contextWindow: Int?
     private(set) var tokensUsed = 0
     fileprivate(set) var completedTurn = 0
     private(set) var isUnread = false
@@ -65,7 +68,9 @@ final class ChatSummary: Identifiable {
 
     init(id: String) { self.id = id }
 
-    var displayTitle: String { title.isEmpty ? "New chat" : title }
+    /// What its main chat calls a subagent. DSH gives subagents no title of their own.
+    var agentName: String?
+    var displayTitle: String { !title.isEmpty ? title : agentName ?? String(localized: "New chat") }
 
     /// Skips writes that change nothing, so views are not redrawn for them.
     private func set<Value: Equatable>(_ path: ReferenceWritableKeyPath<ChatSummary, Value>, _ value: Value) {
@@ -103,8 +108,11 @@ final class ChatSummary: Identifiable {
         case "tokenUsage":
             set(\.tokensUsed, ["uncachedInputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens"].reduce(0) { $0 + (value[$1].int ?? 0) })
         case "contextPressure":
-            guard let window = value.contextWindow.double, window > 0, let used = value.projectedTokens.double ?? value.pressureTokens.double else { return }
-            set(\.contextUse, min(1, used / window))
+            let used = value.projectedTokens.int ?? value.pressureTokens.int
+            let window = value.contextWindow.int.flatMap { $0 > 0 ? $0 : nil }
+            set(\.contextTokens, used)
+            set(\.contextWindow, window)
+            set(\.contextUse, used.flatMap { used in window.map { min(1, Double(used) / Double($0)) } })
         default: break
         }
     }

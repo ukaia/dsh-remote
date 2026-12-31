@@ -261,3 +261,30 @@ Done.
         #expect(text(buffer) == ["a", "b", "c", "d"])
     }
 }
+
+@Suite struct ModelErrorTests {
+    private let limit = #"[429] {"error":{"message":"You have exhausted your capacity on this model. Your quota will reset after 1h 13m 41s.","code":429}}"#
+
+    @Test func rateLimitNamesTheTime() {
+        #expect(ModelError.resetDelay(in: limit) == 4421)
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let result = ModelError.explain(limit, at: start)
+        #expect(!result.text.contains("{") && result.text.contains("rate limit"))
+        #expect(result.details == limit)
+    }
+
+    @Test func rateLimitWithoutATimeMakesNoneUp() {
+        #expect(ModelError.resetDelay(in: "[429] rate_limit") == nil)
+        #expect(ModelError.explain("[429] rate_limit").text.contains("later"))
+    }
+
+    @Test func numbersInPlainTextAreNoStatus() {
+        let text = "The file has 429 lines"
+        #expect(ModelError.explain(text).text == text)
+        #expect(ModelError.explain(text).details == nil)
+    }
+
+    @Test func nestedMessagesComeOut() {
+        #expect(ModelError.explain(#"{"error":{"message":"Model is not loaded"}}"#).text == "Model is not loaded")
+    }
+}

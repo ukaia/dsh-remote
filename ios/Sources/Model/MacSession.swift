@@ -454,6 +454,13 @@ final class MacSession: Identifiable {
     // MARK: Chats
 
     /// Chats that DSH's agents started to split up the work of this one.
+    func name(subagents: JSON) {
+        for agent in subagents.array {
+            guard let chat = agent.id.string.flatMap({ chats[$0] }), let name = agent.label.string ?? agent.name.string, chat.agentName != name else { continue }
+            chat.agentName = name
+        }
+    }
+
     func subagents(of chatID: String) -> [ChatSummary] {
         chats.values.filter { $0.isSubagent && $0.parentID == chatID }.sorted { $0.updatedAt > $1.updatedAt }
     }
@@ -462,7 +469,11 @@ final class MacSession: Identifiable {
         archivedIDs.compactMap { chats[$0] }.filter { !$0.isSubagent }.sorted { $0.updatedAt > $1.updatedAt }
     }
 
-    func project(containing chatID: String) -> Project? { projects.first { $0.chatIDs.contains(chatID) } }
+    func project(containing chatID: String) -> Project? {
+        if let project = projects.first(where: { $0.chatIDs.contains(chatID) }) { return project }
+        // A subagent belongs where its main chat does.
+        return chats[chatID]?.parentID.flatMap(project(containing:))
+    }
     func requests(for chatID: String) -> [PendingRequest] { requests.filter { $0.chatID == chatID } }
 
     func answer(_ request: PendingRequest, with value: JSON) async throws {

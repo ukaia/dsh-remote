@@ -22,7 +22,7 @@ struct ChangesCard: View {
                     }
                     .font(.footnote)
                 }
-                if changes.total > 3 { Text("Show all").font(.footnote).foregroundStyle(.tint) }
+                if changes.total > 3 { Text("Show all").font(.footnote).foregroundStyle(.secondary) }
             }
             .padding(14).frame(maxWidth: .infinity, alignment: .leading)
             .flatCard()
@@ -38,7 +38,7 @@ struct ChangesCard: View {
     }
 }
 
-private struct LineCounts: View {
+struct LineCounts: View {
     let added: Int
     let deleted: Int
 
@@ -53,7 +53,7 @@ private struct LineCounts: View {
     }
 }
 
-private struct ChangedFilesView: View {
+struct ChangedFilesView: View {
     let changes: ChangeSet
     let chatID: String
 

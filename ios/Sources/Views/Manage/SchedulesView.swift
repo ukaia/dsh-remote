@@ -69,7 +69,7 @@ struct SchedulesView: View {
                 }
             }
             .listCanvas()
-            .overlay { if schedules.isEmpty { ContentUnavailableView("No schedules", systemImage: ManagePage.schedules.symbol, description: Text("Have DSH do something at a set time.")) } }
+            .overlay { if schedules.isEmpty { ContentUnavailableView("No schedules", systemImage: SettingsPage.schedules.symbol, description: Text("Have DSH do something at a set time.")) } }
             .refreshable { revision += 1 }
         }
         .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("New Schedule", systemImage: "plus") { isAdding = true }.disabled(!session.isOnline) } }

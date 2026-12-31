@@ -48,11 +48,14 @@ final class AppModel {
         let (connection, welcome) = try await BridgeConnection.dial(
             target, credential: .ticket(link.ticket, deviceName: DeviceIdentity.name, model: DeviceIdentity.model), key: key
         )
+        let known = sessions.first { $0.id == link.hostID }?.mac
+        // Pairing again replaces the old pairing on the Mac too, so no unused key stays valid there.
+        if let known, known.deviceID != welcome.deviceID { _ = try? await connection.call("bridge/revoke", ["id": JSON(known.deviceID)], timeout: .seconds(5)) }
         await connection.close()
         let mac = SavedMac(
-            id: link.hostID, name: sessions.first { $0.id == link.hostID }?.name ?? welcome.info.name.string ?? link.name,
+            id: link.hostID, name: known?.name ?? welcome.info.name.string ?? link.name,
             port: link.port, hosts: link.hosts, fingerprint: link.fingerprint, deviceID: welcome.deviceID,
-            key: key.stored, extraHost: extraHost
+            key: key.stored, extraHost: extraHost?.isEmpty == false ? extraHost : known?.extraHost
         )
         let session = makeSession(mac)
         if let index = sessions.firstIndex(where: { $0.id == mac.id }) {
