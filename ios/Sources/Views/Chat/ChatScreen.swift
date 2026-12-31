@@ -61,9 +61,13 @@ private struct ChatTitle: View {
     let title: String
     let project: Project?
     let isHidden: Bool
+    @Environment(Router.self) private var router
 
     var body: some View {
-        if let project { TitlePill(title: project.title, subtitle: title, projectID: project.id) } else if !isHidden { TitlePill(title: title) } else { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) }
+        if let project {
+            Button { router.settingsProject = project.id } label: { TitlePill(title: project.title, subtitle: title, projectID: project.id) }
+                .buttonStyle(.plain).accessibilityHint("Shows this project's settings")
+        } else if !isHidden { TitlePill(title: title) } else { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) }
     }
 }
 

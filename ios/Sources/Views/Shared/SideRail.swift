@@ -60,7 +60,7 @@ struct SectionBar: View {
     var body: some View {
         VStack(spacing: 4) {
             item("New Chat", "bubble.left.and.bubble.right", isOpen: isChat) { router.goHome() }
-            item("Projects", "folder", isOpen: router.place == .projects) { router.projectPath = []; router.place = .projects }
+            item("Projects", "folder", isOpen: false) { router.sidePath = [.projects]; router.place = nil }
             item("Schedules", "calendar", isOpen: router.place == .schedules) { router.place = .schedules }
         }
         .padding(3)

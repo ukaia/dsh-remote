@@ -44,7 +44,8 @@ final class AppModel {
     /// Tells a Mac where this device's alerts go. Plug-ins before 1.0.4 don't know the call.
     private func publishAlerts(to session: MacSession) {
         Task {
-            guard session.isOnline, let request = await Notifications.shared.request(for: session.id) else { return }
+            let muted = session.projects.filter { ProjectDefaults.load($0.id).isQuiet }.map(\.path)
+            guard session.isOnline, let request = await Notifications.shared.request(for: session.id, muted: muted) else { return }
             _ = try? await session.call("bridge/push", request, timeout: .seconds(15))
         }
     }

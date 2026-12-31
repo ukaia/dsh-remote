@@ -23,6 +23,8 @@ struct RootView: View {
     }
 }
 
+private struct ProjectID: Identifiable { var id: String }
+
 /// Everything about the selected Mac.
 struct MacView: View {
     let session: MacSession
@@ -37,8 +39,7 @@ struct MacView: View {
             Group {
                 switch router.place {
                 case .chat(let route): ChatScreen(session: session, route: route).id(route)
-                case .projects: ProjectsView()
-                case .project(let id): NavigationStack { ProjectPage(id: id) }.id(id)
+                case .files(let id): ProjectFiles(projectID: id).id(id)
                 case .schedules: NavigationStack { SchedulesView().listButton() }
                 case nil: Color.clear.emptyCanvas()
                 }
@@ -58,13 +59,14 @@ struct MacView: View {
         // Beside the list there is always a page.
         .onChange(of: width == .regular && router.place == nil, initial: true) { _, isEmpty in if isEmpty { router.goHome() } }
         .sheet(isPresented: $router.isShowingSettings) { SettingsSheet() }
+        .sheet(item: Binding { router.settingsProject.map(ProjectID.init) } set: { router.settingsProject = $0?.id }) { ProjectSettingsSheet(projectID: $0.id) }
         .environment(session)
         .environment(router)
     }
 
     private var showsSections: Bool {
         switch router.place {
-        case .projects, .schedules: true
+        case .schedules: true
         case .chat(.new): router.startedChatID == nil
         default: false
         }

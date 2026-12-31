@@ -67,12 +67,12 @@ final class Notifications {
     }
 
     /// The arguments of `bridge/push` for one Mac, or nil when there is nothing to say yet.
-    func request(for host: String) async -> JSON? {
+    func request(for host: String, muted: [String]) async -> JSON? {
         guard isAvailable else { return nil }
         guard isOn else { return [:] }
         guard let address = await registeredAddress(), let key = PushKeys.key(for: host) else { return nil }
         return [
-            "relay": JSON(relay), "address": JSON(address), "key": JSON(key.base64EncodedString()),
+            "relay": JSON(relay), "address": JSON(address), "key": JSON(key.base64EncodedString()), "muted": .array(muted.map { JSON($0) }),
             "events": ["input": JSON(booleanLiteral: wantsInput), "finished": JSON(booleanLiteral: wantsFinished), "schedule": JSON(booleanLiteral: wantsSchedules)],
         ]
     }

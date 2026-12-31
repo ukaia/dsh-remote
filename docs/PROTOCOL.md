@@ -71,7 +71,8 @@ streams, and adds:
 | `bridge/diff {session,seq,index}` | One changed file, as diff hunks |
 | `bridge/dshVersion` | `{installed, latest, newer, installedTested, latestTested}` |
 | `bridge/approve {id}`, `bridge/deny {id}` | Answer a device that is waiting to be let in |
-| `bridge/push {relay,address,key,events}` | Where this phone's alerts go; `{}` turns them off |
+| `bridge/push {relay,address,key,events,muted}` | Where this phone's alerts go, and project folders to keep quiet; `{}` turns them off |
+| `bridge/instructions {path}`, `bridge/saveInstructions {path,text}` | A project folder's `AGENTS.md` (or `CLAUDE.md`) |
 
 ## Alerts
 

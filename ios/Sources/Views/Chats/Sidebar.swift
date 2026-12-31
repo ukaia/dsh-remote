@@ -20,6 +20,22 @@ struct Sidebar: View {
     @Environment(Router.self) private var router
 
     var body: some View {
+        ZStack {
+            switch router.sidePath.last {
+            case nil: chatList.transition(.move(edge: .leading))
+            case .projects: ProjectsColumn().transition(.move(edge: .trailing))
+            case .project(let id): ProjectColumn(id: id, selection: $selection).id(id).transition(.move(edge: .trailing))
+            }
+        }
+        .animation(.snappy, value: router.sidePath)
+        .overlay(alignment: .trailing) {
+            if isSplit { Rectangle().fill(Theme.outline).frame(width: 0.5).ignoresSafeArea().allowsHitTesting(false) }
+        }
+        .background(isSplit ? Theme.sidebar : Theme.base, ignoresSafeAreaEdges: .all)
+        .toolbarTitleDisplayMode(.inline)
+    }
+
+    private var chatList: some View {
         List(selection: $selection) {
             if !session.isOnline { ConnectionNotice().padding(.vertical, 8).sidebarRow() }
             if search.isActive {
@@ -49,16 +65,12 @@ struct Sidebar: View {
             RailButton(title: "Search", symbol: "magnifyingglass") { isSearchOpen = true }
             NewChatButton(selection: $selection, size: RailButton.size)
         }
-        .overlay(alignment: .trailing) {
-            if isSplit { Rectangle().fill(Theme.outline).frame(width: 0.5).ignoresSafeArea().allowsHitTesting(false) }
-        }
         .overlay {
             if session.isOnline, session.hasLoadedChats, session.recentChats.isEmpty, !search.isActive {
                 ContentUnavailableView("No chats yet", systemImage: "bubble.left", description: Text("Start a chat to put DSH to work."))
             }
         }
         .navigationTitle(session.name)
-        .toolbarTitleDisplayMode(.inline)
         .task(id: search.query) { await search.run(in: session) }
         .toolbar { ToolbarItem(placement: .principal) { Wordmark { isShowingMacs = true } } }
         .sheet(isPresented: $isShowingMacs) { MacsSheet() }
@@ -71,13 +83,13 @@ struct Sidebar: View {
         SidebarHeader("Projects") { FoldButton(title: areProjectsCollapsed ? "Show Projects" : "Hide Projects", isFolded: $areProjectsCollapsed) }
         if !areProjectsCollapsed {
             ForEach(session.projects.prefix(6)) { project in
-                NavigationLink(value: Place.project(project.id)) { ProjectRow(project: project) }
-                    .sidebarRow(isSelected: router.openPlace == .project(project.id))
+                Button { router.sidePath = [.project(project.id)] } label: { ProjectRow(project: project).contentShape(.rect) }
+                    .buttonStyle(.plain).sidebarRow()
             }
-            NavigationLink(value: Place.projects) {
-                Text(session.projects.isEmpty ? "Add a Project" : "All Projects").font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            Button { router.sidePath = [.projects] } label: {
+                Text(session.projects.isEmpty ? "Add a Project" : "All Projects").font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
             }
-            .sidebarRow(isSelected: router.openPlace == .projects)
+            .buttonStyle(.plain).sidebarRow()
         }
     }
 
@@ -290,11 +302,11 @@ private struct NewChatButton: View {
 
     /// The project in use. A new chat started anywhere else belongs to none until one is chosen.
     private var currentProject: String? {
-        switch router.openPlace {
+        let shownProject: String? = if case .project(let id) = router.sidePath.last { id } else { nil }
+        return switch router.openPlace {
         case .chat(.chat(let id)): session.project(containing: id)?.id
-        case .project(let id): id
-        case .projects: router.projectPath.last
-        default: nil
+        case .files(let id): id
+        default: shownProject
         }
     }
 }
@@ -519,5 +531,169 @@ private struct ArchivedChatsView: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", systemImage: "checkmark") { dismiss() } } }
             .errorAlert(runner)
         }
+    }
+}
+
+/// The top of a page further into the list: the way back, its title, and what can be done there.
+private struct ColumnHeader: ViewModifier {
+    @Environment(Router.self) private var router
+
+    func body(content: Content) -> some View {
+        content.toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button("Back", systemImage: "chevron.left") { if !router.sidePath.isEmpty { router.sidePath.removeLast() } }
+            }
+        }
+    }
+}
+
+private extension View {
+    /// The look every page of the list shares.
+    func columnPage() -> some View {
+        modifier(ColumnPage())
+    }
+}
+
+private struct ColumnPage: ViewModifier {
+    @Environment(\.isSplit) private var isSplit
+
+    func body(content: Content) -> some View {
+        content
+            .listStyle(.plain)
+            .environment(\.defaultMinListRowHeight, 0)
+            .scrollContentBackground(.hidden).background(isSplit ? Theme.sidebar : Theme.base, ignoresSafeAreaEdges: .all)
+            .scrollDismissesKeyboard(.immediately)
+            .scrollEdgeEffectStyle(.soft, for: .all)
+            .modifier(ColumnHeader())
+    }
+}
+
+/// The dark pill at the foot of a page, for the one thing it makes.
+private struct MakeButton: View {
+    let title: LocalizedStringKey
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label(title, systemImage: "plus").font(.body.weight(.semibold)).foregroundStyle(Theme.onFill)
+                .padding(.horizontal, 20).frame(minHeight: 48).background(Theme.label, in: .capsule)
+        }
+        .buttonStyle(.plain).dynamicTypeSize(...DynamicTypeSize.xxLarge)
+    }
+}
+
+/// Every project on the Mac.
+private struct ProjectsColumn: View {
+    @Environment(MacSession.self) private var session
+    @Environment(Router.self) private var router
+    @State private var query = ""
+    @State private var isAdding = false
+    @State private var runner = ActionRunner()
+
+    var body: some View {
+        List {
+            if !session.isOnline { ConnectionNotice().padding(.vertical, 8).sidebarRow() }
+            ForEach(shown) { project in
+                Button { router.sidePath.append(.project(project.id)) } label: {
+                    HStack {
+                        ProjectRow(project: project)
+                        if let latest = session.chatsByProject[project.id]?.first { ShortTime(date: latest.updatedAt) }
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain).sidebarRow()
+            }
+        }
+        .overlay {
+            if session.projects.isEmpty, session.isOnline {
+                if session.hasLoadedProjects { ContentUnavailableView("No projects", systemImage: "folder", description: Text("Add a folder from your Mac to start working in it.")) } else { ProgressView() }
+            }
+        }
+        .columnPage()
+        .navigationTitle("Projects")
+        .safeAreaBar(edge: .bottom) {
+            HStack(spacing: 8) {
+                TextField("Search", text: $query, prompt: Text("Search projects")).submitLabel(.search).autocorrectionDisabled()
+                    .padding(.horizontal, 16).frame(minHeight: 48).glassEffect(.regular.interactive(), in: .capsule)
+                MakeButton(title: "New Project") { isAdding = true }.disabled(!session.isOnline)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 8)
+        }
+        .sheet(isPresented: $isAdding) {
+            FolderPicker { path in
+                runner.run {
+                    let id = try await session.addProject(path: path)
+                    router.sidePath = [.projects, .project(id)]
+                }
+            }
+        }
+        .errorAlert(runner)
+    }
+
+    private var shown: [Project] {
+        query.isEmpty ? session.projects : session.projects.filter { $0.title.localizedStandardContains(query) }
+    }
+}
+
+/// One project's chats and files. In DSH a project is a folder on the Mac that holds separate chats.
+private struct ProjectColumn: View {
+    let id: String
+    @Binding var selection: Place?
+    @Environment(MacSession.self) private var session
+    @Environment(Router.self) private var router
+    @Environment(\.isSplit) private var isSplit
+    @State private var runner = ActionRunner()
+
+    var body: some View {
+        let project = session.projects.first { $0.id == id }
+        let chats = session.chatsByProject[id] ?? []
+        List(selection: $selection) {
+            if let project {
+                // The column beside a chat is too narrow to hold the name between its buttons.
+                if isSplit {
+                    Button { router.settingsProject = id } label: {
+                        HStack(spacing: 10) {
+                            ProjectIcon(projectID: id, isCircled: true)
+                            Text(project.title).font(.title3.weight(.semibold)).foregroundStyle(Theme.label).lineLimit(2)
+                            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
+                    }
+                    .buttonStyle(.plain).sidebarRow().accessibilityHint("Shows this project's settings")
+                }
+                if !chats.isEmpty {
+                    NavigationLink(value: Place.files(id)) {
+                        Label("Files", systemImage: "folder").foregroundStyle(Theme.label).tint(Theme.label).frame(minHeight: 44)
+                    }
+                    .sidebarRow(isSelected: router.openPlace == .files(id))
+                }
+                SidebarHeader("Chats")
+                ChatRows(chats: chats, runner: runner, selection: router.openPlace)
+                if chats.isEmpty { Text("No chats yet in \(project.title)").foregroundStyle(.secondary).frame(minHeight: 44).sidebarRow() }
+            } else if session.hasLoadedProjects {
+                Text("This project was removed").foregroundStyle(.secondary).sidebarRow()
+            }
+        }
+        .columnPage()
+        .navigationTitle(isSplit ? "" : project?.title ?? "")
+        .toolbar {
+            if let project {
+                if !isSplit {
+                    ToolbarItem(placement: .principal) {
+                        Button { router.settingsProject = id } label: { TitlePill(title: project.title, projectID: id) }
+                            .buttonStyle(.plain).accessibilityHint("Shows this project's settings")
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) { ProjectMenu(project: project) }
+            }
+        }
+        .safeAreaBar(edge: .bottom) {
+            HStack {
+                Spacer()
+                MakeButton(title: "New Chat") { router.open(.new(in: id)) }.disabled(!session.isOnline || project == nil)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 8)
+        }
+        .errorAlert(runner)
     }
 }

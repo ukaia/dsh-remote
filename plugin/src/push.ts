@@ -9,6 +9,8 @@ export interface Alert {
   readonly kind: AlertKind
   readonly session: string
   readonly body: string
+  /** The chat's folder, so a phone can keep one project quiet. */
+  readonly folder?: string
 }
 
 /** Turns shorter than this do not count as something worth saying is finished. */
@@ -20,7 +22,8 @@ export function pushTarget(args: Record<string, unknown>): PushTarget | undefine
   if (typeof relay !== 'string' || relay.length > 200 || !relay.startsWith('https://')) return undefined
   if (typeof address !== 'string' || address.length > 600) return undefined
   if (typeof key !== 'string' || Buffer.from(key, 'base64').length !== 32) return undefined
-  return { relay, address, key, events: { input: events?.input !== false, finished: events?.finished === true, schedule: events?.schedule !== false } }
+  const muted = Array.isArray(args.muted) ? args.muted.filter((path): path is string => typeof path === 'string' && path.length <= 1_024).slice(0, 200) : []
+  return { relay, address, key, muted, events: { input: events?.input !== false, finished: events?.finished === true, schedule: events?.schedule !== false } }
 }
 
 /** AES-256-GCM as CryptoKit reads it: nonce, ciphertext, then tag. */
@@ -34,6 +37,7 @@ export async function deliver(store: BridgeStore, title: string, alert: Alert, p
   await Promise.all(store.list().map(async (device) => {
     const push = device.push
     if (push === undefined || !push.events[alert.kind]) return
+    if (alert.folder !== undefined && push.muted?.includes(alert.folder)) return
     const text = JSON.stringify({ t: title.slice(0, 120), b: alert.body.slice(0, 400), c: alert.session, h: store.identity.hostId })
     try {
       const response = await post(new URL('/v1/push', push.relay), {
@@ -47,17 +51,17 @@ export async function deliver(store: BridgeStore, title: string, alert: Alert, p
 }
 
 /** The chat an alert is about: its title, and the main chat when a helper raised it. */
-export async function chatOf(gateway: HostGateway, session: string): Promise<{ id: string; title: string; isSubagent: boolean }> {
+export async function chatOf(gateway: HostGateway, session: string): Promise<{ id: string; title: string; isSubagent: boolean; folder?: string }> {
   const peer = gateway.openPeer()
   try {
     const list = await gateway.call('session/list', { _request: {} }, peer, AbortSignal.timeout(10_000)) as {
-      items?: { sessionId?: string; parentSessionId?: string; origin?: string; projections?: { values?: { title?: unknown } } }[]
+      items?: { sessionId?: string; parentSessionId?: string; origin?: string; cwd?: string; projections?: { values?: { title?: unknown } } }[]
     }
     const item = list.items?.find(entry => entry.sessionId === session)
     const isSubagent = item?.origin === 'subagent' && item.parentSessionId !== undefined
     const owner = isSubagent ? list.items?.find(entry => entry.sessionId === item.parentSessionId) : item
     const title = owner?.projections?.values?.title
-    return { id: owner?.sessionId ?? session, title: typeof title === 'string' && title !== '' ? title : 'DeepSeek Harness', isSubagent }
+    return { id: owner?.sessionId ?? session, title: typeof title === 'string' && title !== '' ? title : 'DeepSeek Harness', isSubagent, ...(owner?.cwd !== undefined && { folder: owner.cwd }) }
   } catch {
     return { id: session, title: 'DeepSeek Harness', isSubagent: false }
   } finally {

@@ -11,11 +11,17 @@ enum ChatRoute: Hashable {
 /// What the sidebar opens.
 enum Place: Hashable {
     case chat(ChatRoute)
-    case projects
-    case project(String)
+    /// A project's folder, opened from its page in the list.
+    case files(String)
     case schedules
 
     static func chat(id: String) -> Place { .chat(.chat(id)) }
+}
+
+/// What the list is showing below its first page. A project holds chats, so it is one level further in.
+enum SidePage: Hashable {
+    case projects
+    case project(String)
 }
 
 /// Where one window is. Each window keeps its own.
@@ -28,8 +34,10 @@ final class Router {
     var startedChatID: String?
     /// What the sidebar marks as open.
     var openPlace: Place? { startedChatID.map(Place.chat(id:)) ?? place }
-    /// The project open under Projects, if any.
-    var projectPath: [String] = []
+    /// How far into Projects the list is.
+    var sidePath: [SidePage] = []
+    /// The project whose settings are open.
+    var settingsProject: String?
     var isShowingSettings = false
     var isShowingActivity = false
 

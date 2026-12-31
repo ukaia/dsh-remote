@@ -81,8 +81,10 @@ final class ChatModel: Identifiable {
     var outlineTarget: String?
     var summary: ChatSummary? { chatID.flatMap { session.chats[$0] } }
     var isRunning: Bool { summary?.isRunning ?? false }
-    var model: ModelChoice? { summary?.model ?? draftModel ?? session.defaultModel }
-    var permission: String? { summary?.permission ?? draftPermission ?? session.defaultPermission }
+    var model: ModelChoice? { summary?.model ?? draftModel ?? projectDefaults?.model ?? session.defaultModel }
+    var permission: String? { summary?.permission ?? draftPermission ?? projectDefaults?.permission ?? session.defaultPermission }
+    /// What this device starts new chats of the project with.
+    private var projectDefaults: ProjectDefaults? { chatID == nil ? projectID.map(ProjectDefaults.load) : nil }
     var directory: String? { summary?.directory ?? session.projects.first { $0.id == projectID }?.path }
 
     // MARK: Reading
@@ -239,10 +241,13 @@ final class ChatModel: Identifiable {
             "workspaceId": projectID.map { JSON($0) }, "cwd": projectID == nil ? JSON(session.home) : nil,
             "agentPreset": draftPreset.map { JSON($0) },
         ]
+        // Read before the chat exists, after which they no longer apply.
+        let permission = draftPermission ?? projectDefaults?.permission
+        let model = draftModel ?? projectDefaults?.model
         let created = try await session.call("session/create", ["request": JSON(compact: target)])
         guard let id = created.sessionId.string else { throw BridgeError.failed("DSH did not return the new chat.") }
-        if let draftPermission { try await session.call("permissionPresets/set", ["request": ["sessionId": JSON(id), "preset": JSON(draftPermission)]]) }
-        if let draftModel { try await select(draftModel, chatID: id) }
+        if let permission { try await session.call("permissionPresets/set", ["request": ["sessionId": JSON(id), "preset": JSON(permission)]]) }
+        if let model { try await select(model, chatID: id) }
         chatID = id
         return id
     }

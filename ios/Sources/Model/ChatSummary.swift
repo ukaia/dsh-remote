@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-struct ModelChoice: Hashable, Sendable {
+struct ModelChoice: Hashable, Codable, Sendable {
     var provider: String
     var model: String
     var effort: String?

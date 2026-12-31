@@ -1,5 +1,5 @@
 /** Folder browsing for "add project". DSH Desktop only offers a native Mac dialog, which a phone cannot use. */
-import { mkdir, readdir, realpath, stat } from 'node:fs/promises'
+import { mkdir, readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { HostError } from './host.ts'
@@ -53,4 +53,33 @@ function failure(error: unknown, path: string): HostError {
       : code === 'EEXIST' ? `${path} already exists.`
         : `Could not open ${path}.`
   return new HostError({ code: 'bridge/directory', message })
+}
+
+const INSTRUCTION_FILES = ['AGENTS.md', 'CLAUDE.md']
+const INSTRUCTION_LIMIT = 64_000
+
+/** The instructions DSH reads from a project's folder. */
+export async function readInstructions(path: unknown): Promise<{ file: string; text: string }> {
+  const folder = projectFolder(path)
+  for (const file of INSTRUCTION_FILES) {
+    try {
+      return { file, text: (await readFile(join(folder, file), 'utf8')).slice(0, INSTRUCTION_LIMIT) }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new HostError({ code: 'bridge/unreadable', message: `Could not read ${file}.` })
+    }
+  }
+  return { file: INSTRUCTION_FILES[0]!, text: '' }
+}
+
+/** Writes back to the file that was read, or makes AGENTS.md. */
+export async function saveInstructions(path: unknown, text: unknown): Promise<{ file: string }> {
+  if (typeof text !== 'string' || text.length > INSTRUCTION_LIMIT) throw new HostError({ code: 'bridge/invalid', message: 'These instructions are too long.' })
+  const { file, text: before } = await readInstructions(path)
+  if (text !== before) await writeFile(join(projectFolder(path), file), text)
+  return { file }
+}
+
+function projectFolder(path: unknown): string {
+  if (typeof path !== 'string' || !isAbsolute(path)) throw new HostError({ code: 'bridge/invalid', message: 'That is not a folder.' })
+  return path
 }

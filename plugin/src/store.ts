@@ -10,6 +10,7 @@ export interface PushTarget {
   readonly relay: string
   readonly address: string
   readonly key: string
+  readonly muted?: readonly string[]
   readonly events: { readonly input: boolean; readonly finished: boolean; readonly schedule: boolean }
 }
 

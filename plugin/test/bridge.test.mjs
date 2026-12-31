@@ -253,3 +253,15 @@ test('alerts follow what a phone asked for and arrive unreadable to the relay', 
   listeners['session/event'](session, { type: 'turn/end', data: {} })
   assert.deepEqual(alerts.map(alert => alert.kind), ['input', 'finished', 'schedule'])
 })
+
+test('a project folder\'s instructions can be read and saved', async () => {
+  const folder = await mkdtemp(join(tmpdir(), 'proj-'))
+  const phone = await Phone.connect({ ...invite(), key: newKey() })
+  assert.deepEqual(await phone.call('bridge/instructions', { path: folder }), { file: 'AGENTS.md', text: '' })
+  await phone.call('bridge/saveInstructions', { path: folder, text: '' })
+  await assert.rejects(readFile(join(folder, 'AGENTS.md')))
+  await phone.call('bridge/saveInstructions', { path: folder, text: 'Be brief.' })
+  assert.equal(await readFile(join(folder, 'AGENTS.md'), 'utf8'), 'Be brief.')
+  await assert.rejects(phone.call('bridge/instructions', { path: 'relative' }), { code: 'bridge/invalid' })
+  await phone.close()
+})

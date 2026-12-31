@@ -7,7 +7,7 @@ import type { Duplex } from 'node:stream'
 import { promisify } from 'node:util'
 import { encode } from 'uqr'
 import { WebSocketServer, type WebSocket } from 'ws'
-import { createDirectory, listDirectories } from './directories.ts'
+import { createDirectory, listDirectories, readInstructions, saveInstructions } from './directories.ts'
 import { createVersionCheck } from './dsh.ts'
 import { HostError, type HostGateway } from './host.ts'
 import { chatOf, deliver, pushTarget, type Alert } from './push.ts'
@@ -167,7 +167,7 @@ export class BridgeServer {
     const chat = await chatOf(this.gateway, alert.session)
     // A helper finishing is part of its chat's work; only the chat itself is announced.
     if (chat.isSubagent && alert.kind !== 'input') return
-    await deliver(this.store, chat.title, { ...alert, session: chat.id })
+    await deliver(this.store, chat.title, { ...alert, session: chat.id, ...(chat.folder !== undefined && { folder: chat.folder }) })
   }
 
   private hold(session: PhoneSession, device: AskingDevice): boolean {
@@ -302,6 +302,8 @@ export class BridgeServer {
       case 'bridge/directories': return listDirectories(args.path)
       case 'bridge/createDirectory': return createDirectory(args.path, args.name)
       case 'bridge/diff': return this.diff(args)
+      case 'bridge/instructions': return readInstructions(args.path)
+      case 'bridge/saveInstructions': return saveInstructions(args.path, args.text)
       case 'bridge/dshVersion': return this.dshVersion()
       case 'bridge/push': {
         this.store.setPush(deviceId, pushTarget(args))
