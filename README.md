@@ -9,6 +9,18 @@ and no analytics.
 
 This is an unofficial project. It is not made or endorsed by DeepSeek.
 
+## On iPhone Duo
+
+| Open, light | Open, dark |
+|---|---|
+| <img src="docs/screenshots/duo-open-light.png" width="420" alt="A project's chats beside an open chat"> | <img src="docs/screenshots/duo-open-dark.png" width="420" alt="The same in dark mode"> |
+
+| Closed: project | Closed: chat | Dark | Project settings |
+|---|---|---|---|
+| <img src="docs/screenshots/duo-closed-project-light.png" width="210" alt="A project's files and chats"> | <img src="docs/screenshots/duo-closed-chat-light.png" width="210" alt="A chat"> | <img src="docs/screenshots/duo-closed-chat-dark.png" width="210" alt="A chat in dark mode"> | <img src="docs/screenshots/duo-closed-settings-light.png" width="210" alt="A project's settings"> |
+
+The pictures show made-up projects.
+
 ## What it does
 
 - Read, start, search, pin, rename, duplicate and archive chats, and watch answers arrive live
@@ -18,6 +30,7 @@ This is an unofficial project. It is not made or endorsed by DeepSeek.
 - Follow a project's work in one panel: shared tasks, subagents, background work and to-dos
 - See how full a chat's context is, with any provider
 - Manage projects, browse and search their files, and open a terminal
+- Give each project its own settings: instructions (its AGENTS.md), the model and permissions for new chats, and a mute switch
 - Manage plug-ins, MCP servers, schedules, models, API keys and DSH's settings
 - Pair with several Macs and switch between them
 - Get a notification when a chat needs you or a scheduled task finishes (not in sideloaded copies)
