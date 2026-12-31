@@ -1,0 +1,15 @@
+node_modules/
+.DS_Store
+plugin/lib/
+plugin/*.tgz
+ios/build/
+ios/DerivedData/
+ios/*.xcodeproj/
+ios/Config/Local.xcconfig
+*.xcuserstate
+xcuserdata/
+*.ipa
+*.xcarchive
+*.mobileprovision
+*.p8
+*.p12

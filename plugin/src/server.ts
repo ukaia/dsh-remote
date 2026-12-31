@@ -1,0 +1,247 @@
+/** The bridge's own TLS listener. It serves nothing except the authenticated phone channel. */
+import { execFile } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { createServer, type Server } from 'node:https'
+import { hostname, networkInterfaces } from 'node:os'
+import type { Duplex } from 'node:stream'
+import { promisify } from 'node:util'
+import { encode } from 'uqr'
+import { WebSocketServer, type WebSocket } from 'ws'
+import { createDirectory, listDirectories } from './directories.ts'
+import { HostError, type HostGateway } from './host.ts'
+import { PhoneSession, sameSecret } from './session.ts'
+import type { BridgeStore } from './store.ts'
+
+const TICKET_LIFETIME_MS = 5 * 60_000
+const AUTH_DEADLINE_MS = 10_000
+const HEARTBEAT_MS = 15_000
+const RETRY_LISTEN_MS = 10_000
+const MAX_UNPROVEN = 8
+const MAX_UNPROVEN_BYTES = 16_384
+const MAX_MESSAGE_BYTES = 48 * 1_048_576
+
+export interface BridgeOptions {
+  readonly port: number
+  readonly host: string
+  readonly version: string
+  readonly log: (message: string) => void
+}
+
+interface Invitation {
+  readonly ticket: string
+  readonly expiresAt: number
+}
+
+export class BridgeServer {
+  private readonly server: Server
+  private readonly sockets: WebSocketServer
+  private readonly sessions = new Map<WebSocket, { session: PhoneSession; alive: boolean }>()
+  private readonly connections = new Set<Duplex>()
+  private readonly heartbeat: NodeJS.Timeout
+  private retry: NodeJS.Timeout | undefined
+  private invitation: Invitation | undefined
+  private listenError: string | undefined
+  private names = { computer: hostname().replace(/\.local$/, ''), local: hostname() }
+  private closed = false
+
+  constructor(
+    private readonly store: BridgeStore,
+    private readonly gateway: HostGateway,
+    private readonly options: BridgeOptions,
+  ) {
+    const { key, cert } = store.identity
+    this.server = createServer({ key, cert, minVersion: 'TLSv1.3' }, (_request, response) => {
+      response.writeHead(404).end()
+    })
+    this.sockets = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: MAX_MESSAGE_BYTES })
+    this.server.on('connection', (socket) => {
+      this.connections.add(socket)
+      socket.on('close', () => { this.connections.delete(socket) })
+    })
+    this.server.on('upgrade', (request, socket, head) => {
+      // Browsers always send Origin; the app never does. Refusing it keeps web pages out.
+      if (request.url !== '/v1' || request.headers.origin !== undefined || this.unproven() >= MAX_UNPROVEN) {
+        socket.destroy()
+        return
+      }
+      this.sockets.handleUpgrade(request, socket, head, (websocket) => { this.accept(websocket, socket) })
+    })
+    this.server.on('listening', () => {
+      this.listenError = undefined
+      options.log(`listening on ${options.host}:${this.port}`)
+    })
+    this.server.on('error', (error: NodeJS.ErrnoException) => {
+      this.listenError = error.code === 'EADDRINUSE'
+        ? `Port ${options.port} is already in use on this Mac.`
+        : error.message
+      options.log(`cannot listen: ${this.listenError}`)
+      if (!this.closed) this.retry = setTimeout(() => { this.listen() }, RETRY_LISTEN_MS).unref()
+    })
+    this.heartbeat = setInterval(() => { this.beat() }, HEARTBEAT_MS).unref()
+    void this.readNames()
+    this.listen()
+  }
+
+  /** The bound port, or the configured one while the listener is down. */
+  get port(): number {
+    const address = this.server.address()
+    return typeof address === 'object' && address !== null ? address.port : this.options.port
+  }
+
+  status(): object {
+    const online = new Set([...this.sessions.values()].map(({ session }) => session.deviceId))
+    return {
+      name: this.names.computer,
+      port: this.port,
+      hosts: this.addresses(),
+      listening: this.server.listening,
+      error: this.listenError ?? null,
+      fingerprint: this.store.fingerprint,
+      invited: this.currentInvitation() !== undefined,
+      devices: this.store.list().map(({ publicKey: _key, ...device }) => ({ ...device, online: online.has(device.id) })),
+    }
+  }
+
+  /** Replace any outstanding pairing code with a new one-use code. */
+  invite(): { url: string; expiresAt: number; qr: boolean[][] } {
+    this.invitation = { ticket: randomBytes(32).toString('base64url'), expiresAt: Date.now() + TICKET_LIFETIME_MS }
+    const query = new URLSearchParams({
+      v: '1', id: this.store.identity.hostId, name: this.names.computer, port: String(this.port),
+      hosts: this.addresses().join(','), fp: this.store.fingerprint, ticket: this.invitation.ticket,
+    })
+    const url = `dshremote://pair?${query.toString().replaceAll('+', '%20')}`
+    return { url, expiresAt: this.invitation.expiresAt, qr: encode(url, { ecc: 'L', border: 2 }).data }
+  }
+
+  cancelInvitation(): void {
+    this.invitation = undefined
+  }
+
+  /** Forget a device and drop its live connections immediately. */
+  revoke(deviceId: string): boolean {
+    const removed = this.store.remove(deviceId)
+    for (const { session } of this.sessions.values()) {
+      if (session.deviceId === deviceId) session.end('bridge/unpaired', 'This phone was removed from this Mac.')
+    }
+    return removed
+  }
+
+  async close(): Promise<void> {
+    this.closed = true
+    clearInterval(this.heartbeat)
+    clearTimeout(this.retry)
+    this.invitation = undefined
+    for (const socket of this.sessions.keys()) socket.terminate()
+    const done = new Promise<void>((resolve) => { this.server.close(() => { resolve() }) })
+    for (const socket of this.connections) socket.destroy()
+    await done
+  }
+
+  private listen(): void {
+    if (!this.closed) this.server.listen(this.options.port, this.options.host)
+  }
+
+  private accept(websocket: WebSocket, socket: Duplex): void {
+    const session = new PhoneSession(websocket, {
+      store: this.store,
+      gateway: this.gateway,
+      redeem: ticket => this.redeem(ticket),
+      hostInfo: () => this.hostInfo(),
+      bridgeCall: (endpoint, args, deviceId) => this.bridgeCall(endpoint, args, deviceId),
+    })
+    const entry = { session, alive: true }
+    this.sessions.set(websocket, entry)
+    websocket.on('pong', () => { entry.alive = true })
+    websocket.on('message', () => { entry.alive = true })
+    websocket.on('close', () => { this.sessions.delete(websocket) })
+    let received = 0
+    const meter = (chunk: Buffer): void => {
+      received += chunk.length
+      if (session.deviceId !== undefined) socket.off('data', meter)
+      else if (received > MAX_UNPROVEN_BYTES) websocket.terminate()
+    }
+    socket.on('data', meter)
+    setTimeout(() => { if (session.deviceId === undefined) websocket.terminate() }, AUTH_DEADLINE_MS).unref()
+  }
+
+  private unproven(): number {
+    let count = 0
+    for (const { session } of this.sessions.values()) if (session.deviceId === undefined) count += 1
+    return count
+  }
+
+  private beat(): void {
+    for (const [socket, entry] of this.sessions) {
+      if (!entry.alive) {
+        socket.terminate()
+        continue
+      }
+      entry.alive = false
+      socket.ping()
+    }
+  }
+
+  private currentInvitation(): Invitation | undefined {
+    if (this.invitation !== undefined && this.invitation.expiresAt <= Date.now()) this.invitation = undefined
+    return this.invitation
+  }
+
+  private redeem(ticket: string): boolean {
+    const invitation = this.currentInvitation()
+    if (invitation === undefined || !sameSecret(ticket, invitation.ticket)) return false
+    this.invitation = undefined
+    return true
+  }
+
+  private hostInfo(): object {
+    return {
+      name: this.names.computer, version: this.options.version, platform: process.platform,
+      port: this.port, hosts: this.addresses(),
+    }
+  }
+
+  private bridgeCall(endpoint: string, args: Record<string, unknown>, deviceId: string): Promise<object> | object {
+    switch (endpoint) {
+      case 'bridge/status': return { ...this.status(), thisDevice: deviceId }
+      case 'bridge/revoke': return { removed: this.revoke(String(args.id)) }
+      case 'bridge/directories': return listDirectories(args.path)
+      case 'bridge/createDirectory': return createDirectory(args.path, args.name)
+      case 'bridge/diff': return this.diff(args)
+      default: throw new HostError({ code: 'bridge/unsupported', message: `Unknown bridge call ${endpoint}.` })
+    }
+  }
+
+  /** What one turn did to one file. */
+  private async diff({ session, seq, index }: Record<string, unknown>): Promise<object> {
+    const diff = await this.gateway.changes?.()?.diff(String(session), Number(seq), Number(index), AbortSignal.timeout(20_000))
+    if (diff === undefined) throw new HostError({ code: 'bridge/gone', message: 'DSH no longer keeps the changes of this turn.' })
+    return diff
+  }
+
+  /** Every address a phone might reach. The app tries them all at once and keeps the first that answers. */
+  private addresses(): string[] {
+    if (!['0.0.0.0', '::'].includes(this.options.host)) return [this.options.host]
+    const lan: string[] = []
+    const tunnel: string[] = []
+    for (const entries of Object.values(networkInterfaces())) {
+      for (const { address, family, internal } of entries ?? []) {
+        if (internal || family !== 'IPv4' || address.startsWith('169.254.')) continue
+        const [a, b] = address.split('.').map(Number) as [number, number]
+        if (a === 100 && b >= 64 && b < 128) tunnel.push(address)
+        else lan.push(address)
+      }
+    }
+    return [...lan, ...tunnel, this.names.local].slice(0, 8)
+  }
+
+  private async readNames(): Promise<void> {
+    if (process.platform !== 'darwin') return
+    const read = async (key: string): Promise<string> =>
+      (await promisify(execFile)('/usr/sbin/scutil', ['--get', key])).stdout.trim()
+    try {
+      this.names = { computer: await read('ComputerName'), local: `${await read('LocalHostName')}.local` }
+    } catch {
+      // The generic hostname set at construction still works.
+    }
+  }
+}

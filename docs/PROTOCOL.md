@@ -1,0 +1,60 @@
+# Bridge protocol, version 1
+
+The app opens a WebSocket to `wss://<host>:<port>/v1`. TLS 1.3 is required. The
+certificate is self-signed, and the client accepts it only when the SHA-256 of
+its DER form equals the fingerprint from the pairing code. Requests that carry an
+`Origin` header, which means a web page, are refused.
+
+Messages are JSON. Server messages of 1400 characters or more are sent as binary
+frames holding the same JSON in raw DEFLATE. The client always sends text.
+
+## Pairing code
+
+```
+dshremote://pair?v=1&id=<host id>&name=<name>&port=<port>&hosts=<comma list>&fp=<hex SHA-256>&ticket=<base64url>
+```
+
+The ticket works once, for 5 minutes.
+
+## Signing in
+
+1. Server: `{"t":"hello","v":1,"host":<host id>,"nonce":<nonce>}`
+2. Client, first time: `{"t":"pair","ticket","key","name","model","sig"}`, or later:
+   `{"t":"auth","device","name","sig"}`
+3. Server: `{"t":"ready","device","info"}`, or `{"t":"denied","code","message"}`
+   and it closes with code 4001
+
+`key` is the device's P-256 public key as base64 SPKI DER. `sig` is a base64 raw
+`r‖s` ECDSA-SHA256 signature over these lines, joined with `\n`:
+
+```
+dsh-remote-bridge/1
+<host id>
+<certificate fingerprint>
+<nonce>
+<ticket, or device id>
+```
+
+The client has 10 seconds and 16 KB to sign in.
+
+## Requests
+
+| Client sends | Server answers |
+| --- | --- |
+| `{"t":"call","id","ep","args"}` | `{"t":"ok","id","v"}` or `{"t":"err","id","e"}` |
+| `{"t":"open","id","ep","args"}` | any number of `{"t":"item","id","v"}`, then `end` or `err` |
+| `{"t":"up","id","v"}` | sends a value into an open stream |
+| `{"t":"upend","id"}` | ends that input |
+| `{"t":"cancel","id"}` | stops an open request |
+
+`ep` is a DSH gateway endpoint such as `session/prompt`, with the arguments DSH
+defines. The bridge removes fields the app does not use from the largest
+streams, and adds:
+
+| Endpoint | Purpose |
+| --- | --- |
+| `bridge/status` | Paired devices and connection details |
+| `bridge/revoke {id}` | Remove a device |
+| `bridge/directories {path?}` | Folders, for choosing a project |
+| `bridge/createDirectory {path,name}` | Make a folder |
+| `bridge/diff {session,seq,index}` | One changed file, as diff hunks |

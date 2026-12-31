@@ -1,0 +1,109 @@
+# DSH Remote
+
+Control DeepSeek Harness (DSH) on your Mac from an iPhone or iPad.
+
+There are two parts: **DSH Remote**, a native iOS app, and
+**dsh-remote-bridge**, a DSH plug-in it connects to. They talk directly to each
+other over an encrypted connection. There is no server in between, no account,
+and no analytics.
+
+This is an unofficial project. It is not made or endorsed by DeepSeek.
+
+## What it does
+
+- Read, start, search, pin, rename, duplicate and archive chats, and watch answers arrive live
+- Approve or deny what DSH wants to run, and answer its questions
+- Queue a message, send it into the current turn, or stop DSH
+- See the files a turn changed, with diffs
+- Manage projects, browse and search their files, and open a terminal
+- Manage plug-ins, MCP servers, schedules, models, API keys and DSH's settings
+- Pair with several Macs and switch between them
+- Adapts to iPhone, iPad and iPhone Duo
+
+## Install
+
+### 1. The plug-in, on your Mac
+
+Download `dsh-remote-bridge-1.0.0.tgz` from the latest release, then:
+
+```sh
+dsh plugin --profile desktop add ./dsh-remote-bridge-1.0.0.tgz
+```
+
+DSH picks it up while running. If **Settings > iPhone Remote** does not appear,
+restart DSH. If macOS asks whether DSH may accept incoming connections, allow it.
+
+### 2. The app, on your iPhone or iPad
+
+You need iOS 26 or later. Either:
+
+- **Sideload it.** Download `DSH-Remote-unsigned.ipa` from the latest release and
+  install it with a tool that signs it with your own Apple ID, such as AltStore or
+  Sideloadly. The file is unsigned, so it does not install by itself. With a free
+  Apple ID the app has to be signed again every 7 days.
+- **Build it.** See [Building](#building).
+
+### 3. Pair
+
+In DSH on your Mac, open **Settings > iPhone Remote** and choose **Show pairing code**. In the
+app, tap **Scan Pairing Code**. The code works once and expires after 5 minutes.
+
+## Away from home
+
+The app connects straight to your Mac, so the two need a network path. At home
+that is your Wi-Fi. Elsewhere, use a VPN that reaches your Mac, such as
+Tailscale or WireGuard. Do not forward the port from your router to the internet.
+
+## Security
+
+- TLS 1.3, with the Mac's certificate pinned from the pairing code. A different
+  machine at the same address is refused.
+- Each device signs in with its own P-256 key, held in the Secure Enclave where
+  there is one. Nothing reusable is sent over the network.
+- Remove a device at any time in **Settings > iPhone Remote**. It is
+  disconnected at once.
+
+**A paired device has the same control over DSH as you have at the Mac.** That
+includes running commands and reading files. Pair only devices you trust, and
+remove one you lose.
+
+The wire format is in [docs/PROTOCOL.md](docs/PROTOCOL.md).
+
+## Privacy
+
+The app collects no data. Chats, keys and settings go between your device and
+your Mac, and nowhere else.
+
+## Limits
+
+- No push notifications. iOS suspends the app in the background, and pushing
+  would need a server in between. The app reconnects when you open it.
+- Signing in to a DeepSeek account ends in a browser on the Mac, so do that in
+  DSH there. API keys can be set from the app.
+- macOS permission prompts have to be answered at the Mac.
+
+## Building
+
+Plug-in, with Node 22.19 or later:
+
+```sh
+cd plugin
+npm ci
+npm test
+npm run package
+```
+
+App, with Xcode 27 and [XcodeGen](https://github.com/yonaskolb/XcodeGen):
+
+```sh
+cd ios
+cp Config/Local.example.xcconfig Config/Local.xcconfig   # set your team and bundle identifier
+xcodegen
+open DSHRemote.xcodeproj
+```
+
+## License
+
+[MIT](LICENSE)
+The app's colors and shapes are adapted from [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness),
+MIT License, Copyright (c) 2026 DeepSeek.

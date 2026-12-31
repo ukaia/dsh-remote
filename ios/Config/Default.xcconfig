@@ -1,0 +1,6 @@
+// Set your own team and bundle identifier in Config/Local.xcconfig, which
+// Git ignores. Copy Config/Local.example.xcconfig to start.
+APP_BUNDLE_ID = com.example.dshremote
+DEVELOPMENT_TEAM =
+
+#include? "Local.xcconfig"

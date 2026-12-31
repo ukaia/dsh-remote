@@ -1,0 +1,257 @@
+import Foundation
+import Observation
+
+struct PromptAttachment: Identifiable, Hashable, Sendable {
+    var id = UUID()
+    var name: String
+    var mediaType: String
+    var data: Data
+}
+
+struct UnsentMessage {
+    var text: String
+    var attachments: [PromptAttachment]
+}
+
+struct SlashCommand: Identifiable, Hashable, Sendable {
+    var id: String { name }
+    var name: String
+    var detail: String
+    var hint: String?
+}
+
+/// One open chat. A new chat has no DSH session until its first message.
+@MainActor @Observable
+final class ChatModel: Identifiable {
+    let id = UUID()
+    let session: MacSession
+    private(set) var chatID: String?
+    let projectID: String?
+
+    private(set) var items: [ChatItem] = []
+    private(set) var live: [ChatItem] = []
+    private(set) var hasMore = false
+    private(set) var isLoadingOlder = false
+    private(set) var hasLoaded = false
+    private(set) var loadError: String?
+    /// Messages sent from here that DSH has not recorded yet.
+    private(set) var outgoing: [ChatItem] = []
+    private(set) var commands: [SlashCommand] = []
+    private(set) var isSending = false
+
+    /// Choices made before the chat exists.
+    var draftModel: ModelChoice?
+    var draftPermission: String?
+    var draftPreset: String?
+
+    /// Kept with the Mac, so an unsent message survives leaving the chat.
+    var draft: String { didSet { keepDraft() } }
+    var attachments: [PromptAttachment] { didSet { keepDraft() } }
+
+    @ObservationIgnored private let builder = TranscriptBuilder()
+    @ObservationIgnored private var publishing: Task<Void, Never>?
+
+    init(session: MacSession, chatID: String?, projectID: String? = nil) {
+        self.session = session
+        self.chatID = chatID
+        self.projectID = projectID
+        hasLoaded = chatID == nil
+        let kept = session.drafts[Self.draftKey(chatID, projectID)]
+        draft = kept?.text ?? ""
+        attachments = kept?.attachments ?? []
+    }
+
+    private static func draftKey(_ chatID: String?, _ projectID: String?) -> String { chatID ?? "new in \(projectID ?? "no project")" }
+
+    private func keepDraft() {
+        session.drafts[Self.draftKey(chatID, projectID)] = draft.isEmpty && attachments.isEmpty ? nil : UnsentMessage(text: draft, attachments: attachments)
+    }
+
+    var summary: ChatSummary? { chatID.flatMap { session.chats[$0] } }
+    var isRunning: Bool { summary?.isRunning ?? false }
+    var model: ModelChoice? { summary?.model ?? draftModel ?? session.defaultModel }
+    var permission: String? { summary?.permission ?? draftPermission ?? session.defaultPermission }
+    var directory: String? { summary?.directory ?? session.projects.first { $0.id == projectID }?.path }
+
+    // MARK: Reading
+
+    /// Follows the chat until the task is cancelled or the connection ends.
+    func follow(_ connection: BridgeConnection, chatID: String) async {
+        do {
+            let stream = try await connection.open("session/follow", ["request": [
+                "address": ["kind": "session", "sessionId": JSON(chatID)],
+                "maxMessages": 200, "turnWindow": ["minMessages": 50, "minTurns": 2],
+                "assistantStream": true, "activate": true,
+            ]])
+            loadError = nil
+            for try await frame in stream.items {
+                if await builder.ingest(frame) { await publish() } else { publishSoon() }
+            }
+        } catch is CancellationError {} catch {
+            if !Task.isCancelled, connection === session.connection { loadError = error.localizedDescription }
+        }
+    }
+
+    func loadCommands() async {
+        guard let chatID, let list = try? await session.call("commands/list", ["agentId": JSON(chatID)]) else { return }
+        commands = list.array.compactMap { item in
+            guard let name = item.name.string, name != "export" else { return nil }
+            return SlashCommand(name: name, detail: item.description.localized ?? "", hint: item.input.hint.string)
+        }
+    }
+
+    func loadOlder() async {
+        guard let chatID, hasMore, !isLoadingOlder, let before = await builder.oldestSeq else { return }
+        isLoadingOlder = true
+        defer { isLoadingOlder = false }
+        guard let page = try? await session.call("session/events", ["request": [
+            "address": ["kind": "session", "sessionId": JSON(chatID)], "beforeSeq": JSON(before),
+            "maxMessages": 200, "turnWindow": ["minMessages": 50, "minTurns": 2],
+        ]]) else { return }
+        await builder.prepend(page)
+        await publish()
+    }
+
+    /// Text arrives many times a second; the screen updates at most every 50 ms.
+    private func publishSoon() {
+        guard publishing == nil else { return }
+        publishing = Task {
+            try? await Task.sleep(for: .milliseconds(50))
+            publishing = nil
+            await publish()
+        }
+    }
+
+    private func publish() async {
+        let snapshot = await builder.snapshot
+        if items != snapshot.items { items = snapshot.items }
+        if live != snapshot.live { live = snapshot.live }
+        if hasMore != snapshot.hasMore { hasMore = snapshot.hasMore }
+        if !hasLoaded { hasLoaded = true }
+        if !outgoing.isEmpty { settleOutgoing() }
+    }
+
+    /// Drops local echoes once DSH shows the same message itself.
+    private func settleOutgoing() {
+        let recent = items.suffix(30)
+        outgoing.removeAll { echo in
+            guard case .prompt(let text, _, _) = echo.content, let sent = echo.date else { return true }
+            return recent.contains {
+                if case .prompt(text, _, _) = $0.content, let date = $0.date { date > sent.addingTimeInterval(-120) } else { false }
+            }
+        }
+    }
+
+    // MARK: Writing
+
+    /// Sends the draft. While a turn runs, `steer` puts it into that turn;
+    /// otherwise it waits for the next one.
+    func send(steer: Bool = false) async throws {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let files = attachments
+        guard !text.isEmpty || !files.isEmpty, !isSending else { return }
+        isSending = true
+        defer { isSending = false }
+
+        let wasRunning = isRunning
+        draft = ""
+        attachments = []
+        var echo: ChatItem?
+        if !wasRunning, !text.hasPrefix("/") {
+            let item = ChatItem(id: "out.\(UUID())", date: .now, content: .prompt(text: text, images: [], files: files.map(\.name)))
+            outgoing.append(item)
+            echo = item
+        }
+        do {
+            let chatID = try await ensureChat()
+            if text.hasPrefix("/"), files.isEmpty, let word = text.dropFirst().split(separator: " ").first, commands.contains(where: { $0.name == word }) {
+                try await session.call("commands/execute", ["agentId": JSON(chatID), "line": JSON(text), "submittedAttachments": []])
+                return
+            }
+            var content: [JSON] = text.isEmpty ? [] : [["type": "text", "text": JSON(text)]]
+            content += files.map { ["type": "image", "mediaType": JSON($0.mediaType), "data": JSON($0.data.base64EncodedString()), "name": JSON($0.name)] }
+            if summary?.isSubagent == true {
+                try await session.call("subagents/prompt", ["request": [
+                    "requestId": JSON(UUID().uuidString.lowercased()), "childSessionId": JSON(chatID),
+                    "delivery": steer && wasRunning ? "steer" : "queue", "content": .array(content),
+                    "clientTimeZone": JSON(TimeZone.current.identifier),
+                ]], timeout: .seconds(120))
+                return
+            }
+            try await session.call("session/prompt", ["request": [
+                "requestId": JSON(UUID().uuidString.lowercased()), "sessionId": JSON(chatID),
+                "mode": steer && wasRunning ? "steer" : "queue", "content": .array(content),
+                "clientTimeZone": JSON(TimeZone.current.identifier),
+            ]], timeout: .seconds(120))
+        } catch {
+            // Give the message back so nothing typed is lost.
+            if let echo { outgoing.removeAll { $0.id == echo.id } }
+            if draft.isEmpty { draft = text }
+            if attachments.isEmpty { attachments = files }
+            throw error
+        }
+    }
+
+    private func ensureChat() async throws -> String {
+        if let chatID { return chatID }
+        let target: [String: JSON?] = [
+            "workspaceId": projectID.map { JSON($0) }, "cwd": projectID == nil ? JSON(session.home) : nil,
+            "agentPreset": draftPreset.map { JSON($0) },
+        ]
+        let created = try await session.call("session/create", ["request": JSON(compact: target)])
+        guard let id = created.sessionId.string else { throw BridgeError.failed("DSH did not return the new chat.") }
+        if let draftPermission { try await session.call("permissionPresets/set", ["request": ["sessionId": JSON(id), "preset": JSON(draftPermission)]]) }
+        if let draftModel { try await select(draftModel, chatID: id) }
+        chatID = id
+        return id
+    }
+
+    func stop() async throws {
+        guard let chatID else { return }
+        if summary?.isSubagent == true { try await session.call("subagents/interruptByUser", ["childSessionId": JSON(chatID)]); return }
+        try await session.call("session/cancel", ["request": ["sessionId": JSON(chatID)]])
+    }
+
+    /// Tries again after a failed turn.
+    func resume() async throws {
+        guard let chatID else { return }
+        try await session.call("session/prompt", ["request": [
+            "requestId": JSON(UUID().uuidString.lowercased()), "sessionId": JSON(chatID), "mode": "queue", "content": [],
+        ]])
+    }
+
+    func run(command: String) async throws {
+        guard let chatID else { return }
+        try await session.call("commands/execute", ["agentId": JSON(chatID), "line": JSON(command), "submittedAttachments": []])
+    }
+
+    func choose(model: ModelChoice) async throws {
+        guard let chatID else { draftModel = model; return }
+        try await select(model, chatID: chatID)
+    }
+
+    private func select(_ model: ModelChoice, chatID: String) async throws {
+        let isSubagent = session.chats[chatID]?.isSubagent == true
+        try await session.call(isSubagent ? "subagents/selectModelByUser" : "session/selectModel", ["request": JSON(compact: [
+            isSubagent ? "childSessionId" : "sessionId": JSON(chatID), "provider": JSON(model.provider), "model": JSON(model.model),
+            "reasoningEffort": model.effort.map { JSON($0) },
+        ])])
+    }
+
+    func choose(permission: String) async throws {
+        guard let chatID else { draftPermission = permission; return }
+        try await session.call("permissionPresets/set", ["request": ["sessionId": JSON(chatID), "preset": JSON(permission)]])
+    }
+
+    func updateQueue(_ prompt: QueuedPrompt, action: JSON) async throws {
+        guard let chatID else { return }
+        try await session.call("session/updateQueue", ["request": ["sessionId": JSON(chatID), "itemId": JSON(prompt.id), "action": action]])
+    }
+
+    func image(_ image: ChatImage) async throws -> Data {
+        guard let chatID else { throw BridgeError.closed }
+        let result = try await session.call("session/attachment", ["request": ["sessionId": JSON(chatID), "attachment": image.reference]])
+        guard let data = result.data.string.flatMap({ Data(base64Encoded: $0) }) else { throw BridgeError.failed("The image could not be read.") }
+        return data
+    }
+}

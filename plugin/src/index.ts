@@ -1,0 +1,48 @@
+/** DSH plug-in entry: starts the phone listener and serves the settings page's requests. */
+import { readFileSync } from 'node:fs'
+import { createGateway, type HostContext, type RpcHandler } from './host.ts'
+import { BridgeServer } from './server.ts'
+import { BridgeStore } from './store.ts'
+
+export const name = 'remote-bridge'
+export const inject = ['connection', 'typertGateway']
+
+export interface Config {
+  readonly port?: number
+  readonly host?: string
+}
+
+const CHANNEL = '/remote-bridge'
+const VERSION = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version
+
+export function apply(ctx: HostContext, config: Config = {}): void {
+  const port = config.port ?? 7878
+  if (!Number.isInteger(port) || port < 0 || port > 65_535) throw new Error('remote-bridge: config.port must be 0-65535')
+  const server = new BridgeServer(new BridgeStore(), createGateway(ctx), {
+    port, host: config.host ?? '0.0.0.0', version: VERSION,
+    log: message => { ctx.logger?.info(`remote-bridge: ${message}`) },
+  })
+  ctx.effect(() => () => server.close(), 'remote-bridge: phone listener')
+
+  const handler: RpcHandler = async (endpoint, payload, _signal, peer) => {
+    if (peer.principal.kind !== 'owner') {
+      return { ok: false, error: { code: 'bridge/denied', message: 'Only the owner manages paired phones.', details: {} } }
+    }
+    const id = (payload as { id?: unknown } | null)?.id
+    switch (endpoint) {
+      case 'status': return { ok: true, value: server.status() }
+      case 'invite': return { ok: true, value: server.invite() }
+      case 'cancel-invite': server.cancelInvitation(); return { ok: true, value: null }
+      case 'revoke': return { ok: true, value: server.revoke(String(id)) }
+      default: return { ok: false, error: { code: 'gateway/bad-request', message: 'Unknown request.', details: {} } }
+    }
+  }
+  // The settings page needs a page carrier; without one the phone listener still runs.
+  // `register` takes the owner explicitly: `rpc.handle` looks up webServer on
+  // Connection's own Context in some DSH builds and fails there.
+  ctx.inject(['connection', 'webServer'], (web) => {
+    web.effect(() => web.connection.register === undefined
+      ? web.connection.rpc.handle(CHANNEL, handler)
+      : web.connection.register(web, CHANNEL, handler), 'remote-bridge: settings channel')
+  })
+}

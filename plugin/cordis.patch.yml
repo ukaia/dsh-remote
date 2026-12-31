@@ -1,0 +1,8 @@
+# Mounts the remote bridge. Override `config.port` or `config.host` for this id
+# in your profile's cordis.patch.yml.
+- insert:
+    - id: remote-bridge
+      name: 'dsh-remote-bridge'
+      config:
+        port: 7878
+        host: 0.0.0.0

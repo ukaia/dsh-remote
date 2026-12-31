@@ -1,0 +1,328 @@
+import PhotosUI
+import SwiftUI
+import UIKit
+
+/// Everything above the keyboard: requests, queued messages, and the composer.
+struct ChatFooter: View {
+    let chat: ChatModel
+    let runner: ActionRunner
+    @Environment(MacSession.self) private var session
+
+    var body: some View {
+        VStack(spacing: 10) {
+            if let id = chat.chatID, let request = session.requests(for: id).first {
+                RequestCard(request: request, chat: chat).id(request.id)
+            }
+            if let queue = chat.summary?.queue, !queue.isEmpty { QueueView(queue: queue, chat: chat, runner: runner) }
+            if chat.draft.hasPrefix("/") { CommandSuggestions(chat: chat) }
+            Composer(chat: chat, runner: runner)
+        }
+        .padding(.horizontal, 12).padding(.bottom, 8)
+        .frame(maxWidth: 804).frame(maxWidth: .infinity)
+        .contentColors()
+    }
+}
+
+private struct Composer: View {
+    @Bindable var chat: ChatModel
+    let runner: ActionRunner
+    @Environment(MacSession.self) private var session
+    @FocusState private var isFocused: Bool
+    @State private var photos: [PhotosPickerItem] = []
+    @State private var isPickingPhotos = false
+    @State private var isChoosingModel = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !chat.attachments.isEmpty { AttachmentStrip(chat: chat) }
+            TextField("Message", text: $chat.draft, prompt: Text(chat.isRunning ? "Add to the queue…" : "Ask DSH…"), axis: .vertical)
+                .lineLimit(1...8).focused($isFocused).padding(.horizontal, 6).padding(.top, 4)
+                .onKeyPress(.return, phases: .down) { press in
+                    guard press.modifiers.contains(.command) else { return .ignored }
+                    send()
+                    return .handled
+                }
+            HStack(spacing: 6) {
+                Menu {
+                    Button("Photos", systemImage: "photo.on.rectangle") { isPickingPhotos = true }
+                    Button("Paste Image", systemImage: "doc.on.clipboard") { pasteImage() }
+                    Button("Commands", systemImage: "slash.circle") { chat.draft = "/"; isFocused = true }
+                    if let id = chat.chatID { SkillMenu(chatID: id, chat: chat) }
+                } label: {
+                    Label("Add", systemImage: "plus").labelStyle(.iconOnly).foregroundStyle(Theme.label).frame(width: 34, height: 34).background(Theme.inset, in: .circle)
+                }
+                Button { isChoosingModel = true } label: {
+                    Text(modelTitle).lineLimit(1).padding(.horizontal, 10).frame(height: 34).contentShape(.capsule)
+                }
+                .accessibilityLabel("Model: \(modelTitle)")
+                PermissionMenu(chat: chat, runner: runner)
+                Spacer(minLength: 0)
+                SendButton(chat: chat, runner: runner, send: send)
+            }
+            .font(.subheadline).buttonStyle(.plain).foregroundStyle(.secondary)
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        }
+        .padding(8)
+        .floatingCard(cornerRadius: 24)
+        .photosPicker(isPresented: $isPickingPhotos, selection: $photos, maxSelectionCount: 6, matching: .images)
+        .onChange(of: photos) { _, picked in
+            guard !picked.isEmpty else { return }
+            photos = []
+            runner.run {
+                for item in picked { if let data = try await item.loadTransferable(type: Data.self) { try await add(data) } }
+            }
+        }
+        .sheet(isPresented: $isChoosingModel) { ModelPicker(chat: chat, runner: runner) }
+        .disabled(!session.isOnline)
+        .onAppear { if chat.chatID == nil { isFocused = true } }
+    }
+
+    private var modelTitle: String {
+        guard let model = chat.model else { return String(localized: "Choose model") }
+        guard let effort = model.effort else { return session.modelName(model) }
+        return "\(session.modelName(model)) · \(effort.localizedCapitalized)"
+    }
+
+    private func send() {
+        isFocused = false
+        runner.run { try await chat.send() }
+    }
+
+    private func pasteImage() {
+        guard let data = UIPasteboard.general.image?.pngData() else {
+            runner.error = String(localized: "There is no image on the clipboard.")
+            return
+        }
+        runner.run { try await add(data) }
+    }
+
+    private func add(_ data: Data) async throws {
+        guard let small = await ImageShrinker.shrink(data) else { throw BridgeError.failed("That image could not be read.") }
+        chat.attachments.append(PromptAttachment(name: "photo-\(chat.attachments.count + 1).jpg", mediaType: "image/jpeg", data: small))
+    }
+}
+
+enum ImageShrinker {
+    /// Photos go over the network and into the model; 2048 px keeps text legible.
+    @concurrent static func shrink(_ data: Data) async -> Data? {
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 2048,
+        ]
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return UIImage(cgImage: image).jpegData(compressionQuality: 0.85)
+    }
+}
+
+private struct SendButton: View {
+    let chat: ChatModel
+    let runner: ActionRunner
+    let send: () -> Void
+
+    var body: some View {
+        if chat.isRunning, isEmpty {
+            Button { runner.run { try await chat.stop() } } label: { icon("stop.fill", label: "Stop") }
+        } else if chat.isRunning {
+            Menu {
+                Button("Send Now, Into This Turn", systemImage: "arrow.turn.down.right") { runner.run { try await chat.send(steer: true) } }
+                Button("Queue for Next Turn", systemImage: "text.append", action: send)
+                Button("Stop DSH", systemImage: "stop", role: .destructive) { runner.run { try await chat.stop() } }
+            } label: { icon("arrow.up", label: "Send") } primaryAction: { send() }
+        } else {
+            Button(action: send) { icon("arrow.up", label: "Send") }.disabled(isEmpty || chat.isSending).opacity(isEmpty ? 0.4 : 1)
+        }
+    }
+
+    private var isEmpty: Bool { chat.attachments.isEmpty && chat.draft.allSatisfy(\.isWhitespace) }
+
+    private func icon(_ name: String, label: LocalizedStringKey) -> some View {
+        Image(systemName: name).font(.body.bold()).foregroundStyle(Theme.onFill).frame(width: 36, height: 36).background(.tint, in: .circle).accessibilityLabel(label)
+    }
+}
+
+private struct PermissionMenu: View {
+    let chat: ChatModel
+    let runner: ActionRunner
+    @Environment(MacSession.self) private var session
+
+    var body: some View {
+        if let current = chat.permission {
+            Menu {
+                Picker("Permissions", selection: Binding { current } set: { value in runner.run { try await chat.choose(permission: value) } }) {
+                    ForEach(session.permissionOptions) { Text($0.name).tag($0.id) }
+                }
+            } label: {
+                Label(session.permissionOptions.first { $0.id == current }?.name ?? current, systemImage: current == "danger-full-access" ? "exclamationmark.shield" : "checkmark.shield")
+                    .labelStyle(.titleAndIcon).lineLimit(1).padding(.horizontal, 8).frame(height: 34).contentShape(.capsule)
+            }
+            .foregroundStyle(current == "danger-full-access" ? AnyShapeStyle(Theme.warning) : AnyShapeStyle(.secondary))
+        }
+    }
+}
+
+private struct AttachmentStrip: View {
+    let chat: ChatModel
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            HStack {
+                ForEach(chat.attachments) { item in
+                    if let image = UIImage(data: item.data) {
+                        Image(uiImage: image).resizable().scaledToFill().frame(width: 64, height: 64).clipShape(.rect(cornerRadius: Theme.Radius.medium))
+                            .overlay(alignment: .topTrailing) {
+                                Button("Remove", systemImage: "xmark.circle.fill") { chat.attachments.removeAll { $0.id == item.id } }
+                                    .labelStyle(.iconOnly).symbolRenderingMode(.palette).foregroundStyle(.white, .black.opacity(0.6)).padding(3)
+                            }
+                    }
+                }
+            }
+        }
+        .scrollIndicators(.hidden)
+    }
+}
+
+private struct SkillMenu: View {
+    let chatID: String
+    let chat: ChatModel
+    @Environment(MacSession.self) private var session
+    @State private var skills: [String] = []
+
+    var body: some View {
+        Menu("Skills", systemImage: "wand.and.stars") {
+            ForEach(skills, id: \.self) { name in Button(name) { chat.draft = "Use the \(name) skill. " + chat.draft } }
+        }
+        .task {
+            let list = try? await session.call("skills/list", ["request": ["sessionId": JSON(chatID)]])
+            skills = list?.skills.array.compactMap(\.name.string) ?? []
+        }
+    }
+}
+
+private struct CommandSuggestions: View {
+    let chat: ChatModel
+
+    var body: some View {
+        if !matches.isEmpty {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(matches) { command in
+                        Button { chat.draft = "/\(command.name) " } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("/\(command.name)").font(.subheadline.weight(.semibold).monospaced())
+                                Text(command.detail).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                            .padding(.horizontal, 14).padding(.vertical, 8).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.vertical, 6)
+            }
+            .frame(maxHeight: 220).fixedSize(horizontal: false, vertical: true)
+            .floatingCard(cornerRadius: Theme.Radius.extraLarge)
+        }
+    }
+
+    private var matches: [SlashCommand] {
+        let word = chat.draft.dropFirst()
+        guard !word.contains(" ") else { return [] }
+        return chat.commands.filter { word.isEmpty || $0.name.hasPrefix(word.lowercased()) }
+    }
+}
+
+private struct QueueView: View {
+    let queue: [QueuedPrompt]
+    let chat: ChatModel
+    let runner: ActionRunner
+    @State private var editing: QueuedPrompt?
+    @State private var text = ""
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(queue) { prompt in
+                HStack {
+                    Image(systemName: prompt.isSteering ? "arrow.turn.down.right" : "text.append").foregroundStyle(.secondary)
+                    Text(prompt.text).lineLimit(1)
+                    Spacer()
+                    Menu("Queued Message", systemImage: "ellipsis") {
+                        if !prompt.isSteering, chat.isRunning { Button("Send Now", systemImage: "arrow.turn.down.right") { update(prompt, ["kind": "steer"]) } }
+                        Button("Edit", systemImage: "pencil") { text = prompt.text; editing = prompt }
+                        Button("Remove", systemImage: "trash", role: .destructive) { update(prompt, ["kind": "remove"]) }
+                    }
+                    .labelStyle(.iconOnly).frame(minWidth: 32, minHeight: 32)
+                }
+                .font(.subheadline).padding(.horizontal, 14).padding(.vertical, 4)
+            }
+        }
+        .padding(.vertical, 4).floatingCard(cornerRadius: Theme.Radius.extraLarge)
+        .alert("Edit Message", isPresented: Binding { editing != nil } set: { if !$0 { editing = nil } }) {
+            TextField("Message", text: $text)
+            Button("Cancel", role: .cancel) {}
+            Button("Save") { if let editing { update(editing, ["kind": "edit", "content": [["type": "text", "text": JSON(text)]]]) } }
+        }
+    }
+
+    private func update(_ prompt: QueuedPrompt, _ action: JSON) { runner.run { try await chat.updateQueue(prompt, action: action) } }
+}
+
+private struct ModelPicker: View {
+    let chat: ChatModel
+    let runner: ActionRunner
+    @Environment(MacSession.self) private var session
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let current, !current.efforts.isEmpty {
+                    Section("Reasoning effort") {
+                        Picker("Effort", selection: Binding { chat.model?.effort ?? current.defaultEffort ?? "" } set: { setEffort($0) }) {
+                            ForEach(current.efforts) { Text($0.name).tag($0.id) }
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                }
+                ForEach(session.modelGroups) { group in
+                    let models = group.models.filter { query.isEmpty || $0.name.localizedStandardContains(query) || $0.id.localizedStandardContains(query) }
+                    if !models.isEmpty {
+                        Section(group.name) {
+                            ForEach(models) { model in
+                                Button { choose(ModelChoice(provider: group.id, model: model.id)) } label: {
+                                    HStack {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(model.name).foregroundStyle(.primary)
+                                            if let detail = model.detail { Text(detail).font(.footnote).foregroundStyle(.secondary).lineLimit(2) }
+                                        }
+                                        Spacer()
+                                        if chat.model?.provider == group.id, chat.model?.model == model.id { Image(systemName: "checkmark").foregroundStyle(.tint) }
+                                    }
+                                    .contentShape(.rect)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+            }
+            .listCanvas()
+            .overlay { if session.modelGroups.isEmpty { ContentUnavailableView("No models", systemImage: "cpu", description: Text("Add a provider key under Manage.")) } }
+            .searchable(text: $query, prompt: "Search models")
+            .navigationTitle("Model").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", systemImage: "checkmark") { dismiss() } } }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private var current: ModelGroup.Model? {
+        session.modelGroups.first { $0.id == chat.model?.provider }?.models.first { $0.id == chat.model?.model }
+    }
+
+    private func choose(_ model: ModelChoice) { runner.run { try await chat.choose(model: model) } }
+
+    private func setEffort(_ effort: String) {
+        guard var model = chat.model else { return }
+        model.effort = effort
+        choose(model)
+    }
+}
