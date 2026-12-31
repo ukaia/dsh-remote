@@ -16,7 +16,7 @@ export function newKey() {
 export class Phone {
   #next = 1
   #open = new Map()
-  static async connect({ host = '127.0.0.1', port, fp, hostId, key, ticket, device, tamper }) {
+  static async connect({ host = '127.0.0.1', port, fp, hostId, key, ticket, device, ask, onWaiting, tamper }) {
     const phone = new Phone()
     const socket = phone.socket = new WebSocket(`wss://${host}:${port}/v1`, { rejectUnauthorized: false, perMessageDeflate: false })
     phone.closed = new Promise(resolve => socket.on('close', resolve))
@@ -29,12 +29,14 @@ export class Phone {
       socket.on('message', (data, binary) => {
         const message = JSON.parse(binary ? inflateRawSync(data) : data)
         if (message.t === 'hello') {
-          const subject = ticket ?? device
+          const subject = ask ? key.spki : ticket ?? device
           const text = ['dsh-remote-bridge/1', hostId, fp, tamper ?? message.nonce, subject].join('\n')
           const sig = sign('sha256', Buffer.from(text), { key: key.privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64')
-          socket.send(JSON.stringify(ticket ? { t: 'pair', ticket, key: key.spki, name: 'Test phone', model: 'Node', sig } : { t: 'auth', device, sig }))
+          socket.send(JSON.stringify(ask ? { t: 'ask', key: key.spki, name: 'New phone', model: 'Node', sig } : ticket ? { t: 'pair', ticket, key: key.spki, name: 'Test phone', model: 'Node', sig } : { t: 'auth', device, sig }))
         } else if (message.t === 'ready') { phone.device = message.device; phone.info = message.info; resolve() }
         else if (message.t === 'denied') { phone.denied = message; reject(Object.assign(new Error(message.message), { code: message.code })) }
+        else if (message.t === 'waiting') onWaiting?.()
+        else if (message.t === 'requests') phone.requests = message.v
         else phone.#receive(message, binary)
       })
     })

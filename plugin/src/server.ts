@@ -1,6 +1,6 @@
 /** The bridge's own TLS listener. It serves nothing except the authenticated phone channel. */
 import { execFile } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { createServer, type Server } from 'node:https'
 import { hostname, networkInterfaces } from 'node:os'
 import type { Duplex } from 'node:stream'
@@ -8,8 +8,9 @@ import { promisify } from 'node:util'
 import { encode } from 'uqr'
 import { WebSocketServer, type WebSocket } from 'ws'
 import { createDirectory, listDirectories } from './directories.ts'
+import { createVersionCheck } from './dsh.ts'
 import { HostError, type HostGateway } from './host.ts'
-import { PhoneSession, sameSecret } from './session.ts'
+import { PhoneSession, sameSecret, type AskingDevice } from './session.ts'
 import type { BridgeStore } from './store.ts'
 
 const TICKET_LIFETIME_MS = 5 * 60_000
@@ -17,6 +18,8 @@ const AUTH_DEADLINE_MS = 10_000
 const HEARTBEAT_MS = 15_000
 const RETRY_LISTEN_MS = 10_000
 const MAX_UNPROVEN = 8
+const MAX_WAITING = 3
+const APPROVAL_LIFETIME_MS = 3 * 60_000
 const MAX_UNPROVEN_BYTES = 16_384
 const MAX_MESSAGE_BYTES = 48 * 1_048_576
 
@@ -32,6 +35,19 @@ interface Invitation {
   readonly expiresAt: number
 }
 
+interface Waiting extends AskingDevice {
+  readonly id: string
+  readonly code: string
+  readonly session: PhoneSession
+  readonly timer: NodeJS.Timeout
+}
+
+/** Both the new device and whoever approves it show this, so the right one is let in. */
+export function approvalCode(publicKey: string): string {
+  const digest = createHash('sha256').update(Buffer.from(publicKey, 'base64')).digest()
+  return String(digest.readUInt32BE(0) % 1_000_000).padStart(6, '0')
+}
+
 export class BridgeServer {
   private readonly server: Server
   private readonly sockets: WebSocketServer
@@ -43,6 +59,8 @@ export class BridgeServer {
   private listenError: string | undefined
   private names = { computer: hostname().replace(/\.local$/, ''), local: hostname() }
   private closed = false
+  private readonly dshVersion = createVersionCheck()
+  private readonly waiting = new Map<string, Waiting>()
 
   constructor(
     private readonly store: BridgeStore,
@@ -98,6 +116,7 @@ export class BridgeServer {
       error: this.listenError ?? null,
       fingerprint: this.store.fingerprint,
       invited: this.currentInvitation() !== undefined,
+      requests: this.requests(),
       devices: this.store.list().map(({ publicKey: _key, ...device }) => ({ ...device, online: online.has(device.id) })),
     }
   }
@@ -117,6 +136,63 @@ export class BridgeServer {
     this.invitation = undefined
   }
 
+  requests(): { id: string; name: string; model: string; code: string }[] {
+    return [...this.waiting.values()].map(({ id, name, model, code }) => ({ id, name, model, code }))
+  }
+
+  /** Let a waiting device in: it becomes a paired device like any other. */
+  approve(id: string): boolean {
+    const entry = this.waiting.get(id)
+    if (entry === undefined) return false
+    this.stopWaiting(id)
+    const now = Date.now()
+    const deviceId = randomUUID()
+    this.store.add({ id: deviceId, publicKey: entry.publicKey, name: entry.name, model: entry.model, pairedAt: now, lastSeenAt: now })
+    entry.session.admit(deviceId)
+    return true
+  }
+
+  deny(id: string): boolean {
+    const entry = this.waiting.get(id)
+    if (entry === undefined) return false
+    this.stopWaiting(id)
+    entry.session.end('bridge/denied', 'This device was not approved.')
+    return true
+  }
+
+  private hold(session: PhoneSession, device: AskingDevice): boolean {
+    // Asking again replaces the earlier request from the same device.
+    for (const entry of this.waiting.values()) {
+      if (entry.publicKey === device.publicKey) {
+        this.stopWaiting(entry.id)
+        entry.session.end('bridge/denied', 'This device asked again.')
+      }
+    }
+    if (this.waiting.size >= MAX_WAITING) return false
+    const id = randomUUID()
+    const timer = setTimeout(() => {
+      this.stopWaiting(id)
+      session.end('bridge/denied', 'No one approved this device in time.')
+    }, APPROVAL_LIFETIME_MS).unref()
+    this.waiting.set(id, { ...device, id, session, timer, code: approvalCode(device.publicKey) })
+    this.options.log(`${device.name} is waiting for approval`)
+    this.announce()
+    return true
+  }
+
+  private stopWaiting(id: string): void {
+    const entry = this.waiting.get(id)
+    if (entry === undefined) return
+    clearTimeout(entry.timer)
+    this.waiting.delete(id)
+    this.announce()
+  }
+
+  private announce(): void {
+    const requests = this.requests()
+    for (const { session } of this.sessions.values()) session.notify(requests)
+  }
+
   /** Forget a device and drop its live connections immediately. */
   revoke(deviceId: string): boolean {
     const removed = this.store.remove(deviceId)
@@ -131,6 +207,8 @@ export class BridgeServer {
     clearInterval(this.heartbeat)
     clearTimeout(this.retry)
     this.invitation = undefined
+    for (const { timer } of this.waiting.values()) clearTimeout(timer)
+    this.waiting.clear()
     for (const socket of this.sessions.keys()) socket.terminate()
     const done = new Promise<void>((resolve) => { this.server.close(() => { resolve() }) })
     for (const socket of this.connections) socket.destroy()
@@ -146,6 +224,8 @@ export class BridgeServer {
       store: this.store,
       gateway: this.gateway,
       redeem: ticket => this.redeem(ticket),
+      request: (asking, device) => this.hold(asking, device),
+      requests: () => this.requests(),
       hostInfo: () => this.hostInfo(),
       bridgeCall: (endpoint, args, deviceId) => this.bridgeCall(endpoint, args, deviceId),
     })
@@ -153,7 +233,10 @@ export class BridgeServer {
     this.sessions.set(websocket, entry)
     websocket.on('pong', () => { entry.alive = true })
     websocket.on('message', () => { entry.alive = true })
-    websocket.on('close', () => { this.sessions.delete(websocket) })
+    websocket.on('close', () => {
+      this.sessions.delete(websocket)
+      for (const entry of this.waiting.values()) if (entry.session === session) this.stopWaiting(entry.id)
+    })
     let received = 0
     const meter = (chunk: Buffer): void => {
       received += chunk.length
@@ -161,7 +244,7 @@ export class BridgeServer {
       else if (received > MAX_UNPROVEN_BYTES) websocket.terminate()
     }
     socket.on('data', meter)
-    setTimeout(() => { if (session.deviceId === undefined) websocket.terminate() }, AUTH_DEADLINE_MS).unref()
+    setTimeout(() => { if (session.deviceId === undefined && !session.waiting) websocket.terminate() }, AUTH_DEADLINE_MS).unref()
   }
 
   private unproven(): number {
@@ -204,9 +287,12 @@ export class BridgeServer {
     switch (endpoint) {
       case 'bridge/status': return { ...this.status(), thisDevice: deviceId }
       case 'bridge/revoke': return { removed: this.revoke(String(args.id)) }
+      case 'bridge/approve': return { approved: this.approve(String(args.id)) }
+      case 'bridge/deny': return { denied: this.deny(String(args.id)) }
       case 'bridge/directories': return listDirectories(args.path)
       case 'bridge/createDirectory': return createDirectory(args.path, args.name)
       case 'bridge/diff': return this.diff(args)
+      case 'bridge/dshVersion': return this.dshVersion()
       default: throw new HostError({ code: 'bridge/unsupported', message: `Unknown bridge call ${endpoint}.` })
     }
   }

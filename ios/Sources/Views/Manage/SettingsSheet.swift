@@ -128,6 +128,7 @@ struct MacDetailsView: View {
                     }
                 }
             }
+            if session.isOnline { DSHVersionSection() }
             Section { Button { isPairing = true } label: { Text("Pair Again").foregroundStyle(Theme.label) } } footer: { Text("Scan a new code if this Mac stops accepting this device. It replaces the old pairing.") }
             Section { Button("Forget This Mac", role: .destructive) { isForgetting = true } }
         }
@@ -156,5 +157,39 @@ struct MacDetailsView: View {
         if !trimmed.isEmpty { mac.name = trimmed }
         mac.extraHost = host.isEmpty ? nil : host
         if mac != session.mac, app.sessions.contains(where: { $0 === session }) { session.update(mac) }
+    }
+}
+
+/// Which DSH the Mac runs, and whether DeepSeek has a newer one. Plug-ins before 1.0.4 cannot say, so nothing shows.
+private struct DSHVersionSection: View {
+    @Environment(MacSession.self) private var session
+    @State private var version: JSON?
+
+    var body: some View {
+        Group {
+            if let version, let installed = version.installed.string {
+                Section {
+                    LabeledContent("Version", value: installed)
+                    if let latest = version.latest.string {
+                        if version.newer.bool == true {
+                            LabeledContent("Newest", value: latest)
+                        } else {
+                            LabeledContent("Updates", value: "Up to date")
+                        }
+                    } else {
+                        LabeledContent("Updates", value: "Couldn't check")
+                    }
+                } header: { Text("DeepSeek Harness") } footer: {
+                    if version.newer.bool == true {
+                        Text(version.latestTested.bool == true
+                             ? "A newer DSH is available. Update it on your Mac."
+                             : "A newer DSH is available. DSH Remote hasn't been tested with it yet, so some things may stop working after you update.")
+                    } else if version.installedTested.bool == false {
+                        Text("DSH Remote hasn't been tested with this version of DSH.")
+                    }
+                }
+            }
+        }
+        .task(id: session.isOnline) { version = try? await session.call("bridge/dshVersion", timeout: .seconds(15)) }
     }
 }

@@ -23,6 +23,10 @@ const en = {
   online: 'Connected',
   seen: 'Last seen {value}',
   remove: 'Remove',
+  asking: 'Waiting for approval',
+  askingHint: 'Approve only if this code matches the one on the new device.',
+  approve: 'Approve',
+  deny: 'Deny',
   confirm: 'Remove {value}? It loses access immediately.',
   listening: 'Ready on port {value}',
   stopped: 'Not reachable: {value}',
@@ -130,6 +134,23 @@ function Section({ rpc, t }) {
           </div>
         )}
       </div>
+      {status?.requests?.length > 0 && (
+        <div className="drb-card">
+          <div><h3>{t('asking')}</h3><p className="muted">{t('askingHint')}</p></div>
+          {status.requests.map(request => (
+            <div className="drb-row" key={request.id}>
+              <div>
+                <p>{request.name} <strong>{request.code}</strong></p>
+                <p className="muted">{request.model}</p>
+              </div>
+              <div className="drb-actions">
+                <Button type="button" variant="primary" onClick={act(() => call('approve', { id: request.id }))}>{t('approve')}</Button>
+                <Button type="button" variant="outline" onClick={act(() => call('deny', { id: request.id }))}>{t('deny')}</Button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
       <div className="drb-card">
         <h3>{t('devices')}</h3>
         {status?.devices.length === 0 && <p className="muted">{t('none')}</p>}

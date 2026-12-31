@@ -13,6 +13,8 @@ struct RootView: View {
             }
         }
         .sheet(item: $app.pendingLink) { ConfirmPairingView(link: $0) }
+        .backupOffer()
+        .joinerAlert()
         .alert("Pairing link not recognized", isPresented: Binding { app.linkError != nil } set: { if !$0 { app.linkError = nil } }) {
             Button("OK") {}
         } message: {

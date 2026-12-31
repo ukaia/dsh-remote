@@ -34,6 +34,8 @@ export function apply(ctx: HostContext, config: Config = {}): void {
       case 'invite': return { ok: true, value: server.invite() }
       case 'cancel-invite': server.cancelInvitation(); return { ok: true, value: null }
       case 'revoke': return { ok: true, value: server.revoke(String(id)) }
+      case 'approve': return { ok: true, value: server.approve(String(id)) }
+      case 'deny': return { ok: true, value: server.deny(String(id)) }
       default: return { ok: false, error: { code: 'gateway/bad-request', message: 'Unknown request.', details: {} } }
     }
   }

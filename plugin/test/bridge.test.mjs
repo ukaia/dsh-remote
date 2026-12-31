@@ -8,8 +8,8 @@ import WebSocket from 'ws'
 import { newKey, parseLink, Phone } from './phone.mjs'
 
 const directory = await mkdtemp(join(tmpdir(), 'bridge-test-'))
-await build({ stdin: { contents: "export * from './src/server.ts'; export * from './src/store.ts'; export * from './src/slim.ts'", resolveDir: '.', loader: 'ts' }, outfile: join(directory, 'b.mjs'), bundle: true, platform: 'node', format: 'esm', banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" } })
-const { BridgeServer, BridgeStore, slimControl, slimFollow, slimList } = await import(join(directory, 'b.mjs'))
+await build({ stdin: { contents: "export * from './src/server.ts'; export * from './src/store.ts'; export * from './src/slim.ts'; export * from './src/dsh.ts'", resolveDir: '.', loader: 'ts' }, outfile: join(directory, 'b.mjs'), bundle: true, platform: 'node', format: 'esm', banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" } })
+const { BridgeServer, BridgeStore, createVersionCheck, feedVersion, isNewer, slimControl, slimFollow, slimList } = await import(join(directory, 'b.mjs'))
 
 const peers = []
 let aborted = 0
@@ -163,4 +163,50 @@ test('chat lists carry a preview instead of every turn', () => {
   assert.deepEqual(list, { total: 1, items: [{ sessionId: 's', projections: { asOfSeq: 1, values: { title: 'T', preview: 'second' } } }] })
   assert.equal(slimControl({ type: 'projection', sessionId: 's', seq: 2, changes: [{ key: 'sessionStats', val: {} }] }), undefined)
   assert.deepEqual(slimControl({ type: 'projection', sessionId: 's', seq: 3, changes: [{ key: 'title', val: null }] }).changes, [{ key: 'title', val: null }])
+})
+
+test('the DSH version is compared with the newest one DeepSeek publishes', async () => {
+  assert.equal(feedVersion('version: 0.4.0-rc.2\nfiles:\n  - url: x\n'), '0.4.0-rc.2')
+  assert.equal(feedVersion('<html>'), null)
+  assert.ok(isNewer('0.4.0', '0.4.0-rc.2'))
+  assert.ok(isNewer('0.4.0-rc.10', '0.4.0-rc.2'))
+  assert.ok(isNewer('0.10.0', '0.9.1'))
+  assert.ok(!isNewer('0.4.0-rc.2', '0.4.0-rc.2'))
+  assert.ok(!isNewer('0.4.0-rc.2', '0.4.0'))
+  const offline = await createVersionCheck('0.4.0-rc.2', async () => { throw new Error('offline') })()
+  assert.deepEqual(offline, { installed: '0.4.0-rc.2', latest: null, newer: false, installedTested: true, latestTested: false })
+  const behind = await createVersionCheck('0.4.0-rc.2', async () => new Response('version: 0.5.0\n'))()
+  assert.deepEqual([behind.latest, behind.newer, behind.latestTested], ['0.5.0', true, false])
+})
+
+test('a device without a code gets in only after the owner approves it', async () => {
+  const owner = newKey()
+  const link = parseLink(server.invite().url)
+  const paired = await Phone.connect({ ...link, key: owner })
+  const key = newKey()
+  let waiting
+  const asked = new Promise(resolve => { waiting = resolve })
+  const joining = Phone.connect({ ...link, ticket: undefined, key, ask: true, onWaiting: waiting })
+  await asked
+  const [request] = (await paired.call('bridge/status')).requests
+  assert.match(request.code, /^\d{6}$/)
+  assert.equal(request.name, 'New phone')
+  assert.equal(paired.requests[0].id, request.id)
+  assert.deepEqual(await paired.call('bridge/approve', { id: request.id }), { approved: true })
+  const joined = await joining
+  assert.ok(joined.device)
+  const again = await Phone.connect({ ...link, ticket: undefined, key, device: joined.device })
+  await again.close()
+  await joined.close()
+
+  let second
+  const askedAgain = new Promise(resolve => { second = resolve })
+  const refused = Phone.connect({ ...link, ticket: undefined, key: newKey(), ask: true, onWaiting: second })
+  refused.catch(() => {})
+  await askedAgain
+  const [next] = (await paired.call('bridge/status')).requests
+  await paired.call('bridge/deny', { id: next.id })
+  await assert.rejects(refused, { code: 'bridge/denied' })
+  assert.deepEqual((await paired.call('bridge/status')).requests, [])
+  await paired.close()
 })

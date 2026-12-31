@@ -37,6 +37,17 @@ dsh-remote-bridge/1
 
 The client has 10 seconds and 16 KB to sign in.
 
+### Being let in without a code
+
+A device that knows a Mac from an iCloud backup (its host id, addresses and
+fingerprint, no key) sends `{"t":"ask","key","name","model","sig"}`, signing its
+own `key` in place of the ticket. The server answers `{"t":"waiting"}` and holds
+the connection for up to 3 minutes until the owner approves it, in DSH or on a
+paired phone, and then sends `ready`. At most 3 devices wait at once. Both sides
+show the same 6-digit code, the first four bytes of SHA-256 of the key, modulo
+a million. Connected phones are told who is waiting with
+`{"t":"requests","v":[{"id","name","model","code"}]}`.
+
 ## Requests
 
 | Client sends | Server answers |
@@ -58,3 +69,5 @@ streams, and adds:
 | `bridge/directories {path?}` | Folders, for choosing a project |
 | `bridge/createDirectory {path,name}` | Make a folder |
 | `bridge/diff {session,seq,index}` | One changed file, as diff hunks |
+| `bridge/dshVersion` | `{installed, latest, newer, installedTested, latestTested}` |
+| `bridge/approve {id}`, `bridge/deny {id}` | Answer a device that is waiting to be let in |

@@ -23,6 +23,7 @@ struct WelcomeView: View {
                     Label("Scan Pairing Code", systemImage: "qrcode.viewfinder").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.dshProminent).controlSize(.large)
+                BackedUpMacs()
             }
             .padding(24).frame(maxWidth: 520).frame(maxWidth: .infinity)
         }

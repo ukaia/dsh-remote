@@ -10,7 +10,13 @@ struct MacsSheet: View {
         NavigationStack {
             List {
                 Section { ForEach(app.sessions) { MacRow(session: $0) } }
+                BackedUpSection()
                 Section { Button { isAdding = true } label: { Label("Add a Mac", systemImage: "plus").foregroundStyle(Theme.label) } }
+                Section {
+                    Toggle("Back Up to iCloud", isOn: Binding { app.isBackupOn } set: { app.setBackup($0) })
+                } footer: {
+                    Text("iCloud Keychain keeps each Mac's name, addresses and identity, never a key. A new device still has to be approved. Turning this off deletes the backup on all your devices, which stay paired.")
+                }
             }
             .listCanvas()
             .navigationTitle("Macs").navigationBarTitleDisplayMode(.inline)

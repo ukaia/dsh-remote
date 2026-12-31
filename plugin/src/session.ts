@@ -21,8 +21,18 @@ export interface SessionServices {
   readonly gateway: HostGateway
   /** Consume a pairing ticket; true only once, for the ticket currently on screen. */
   redeem(ticket: string): boolean
+  /** Hold a new device until the owner answers. False when too many are waiting. */
+  request(session: PhoneSession, device: AskingDevice): boolean
+  /** Devices waiting to be let in, for a phone that just connected. */
+  requests(): object[]
   hostInfo(): object
   bridgeCall(endpoint: string, args: Record<string, unknown>, deviceId: string): Promise<unknown> | unknown
+}
+
+export interface AskingDevice {
+  readonly publicKey: string
+  readonly name: string
+  readonly model: string
 }
 
 type Message = Record<string, unknown> & { t?: unknown; id?: unknown }
@@ -46,6 +56,8 @@ export class PhoneSession {
   private tail: Promise<void> | undefined
   private closed = false
   private ended = false
+  /** True while the owner has yet to approve this device. */
+  waiting = false
 
   constructor(private readonly socket: WebSocket, private readonly services: SessionServices) {
     socket.on('message', (data, binary) => { this.receive(data as Buffer, binary) })
@@ -77,7 +89,7 @@ export class PhoneSession {
       return
     }
     if (this.deviceId === undefined) {
-      this.authenticate(message)
+      if (!this.waiting) this.authenticate(message)
       return
     }
     if (typeof message.id !== 'number') return
@@ -110,6 +122,21 @@ export class PhoneSession {
       this.admit(id)
       return
     }
+    if (message.t === 'ask') {
+      // A device that knows this Mac from an iCloud backup. It gets nothing until the owner approves it.
+      const publicKey = text(message.key, 400)
+      if (!this.proves(publicKey, publicKey, message.sig)) {
+        this.end('bridge/denied', 'This phone could not prove its identity.')
+        return
+      }
+      this.waiting = true
+      if (this.services.request(this, { publicKey, name: text(message.name, 80) || 'iPhone', model: text(message.model, 80) })) {
+        this.send({ t: 'waiting' })
+      } else {
+        this.end('bridge/busy', 'Too many devices are waiting to be approved. Try again in a few minutes.')
+      }
+      return
+    }
     if (message.t === 'auth') {
       const device = store.get(text(message.device, 80))
       if (device === undefined) {
@@ -128,10 +155,19 @@ export class PhoneSession {
     this.end('bridge/protocol', 'Expected authentication.')
   }
 
-  private admit(deviceId: string): void {
+  admit(deviceId: string): void {
+    if (this.closed || this.ended) return
+    this.waiting = false
     this.peer = this.services.gateway.openPeer()
     this.deviceId = deviceId
     this.send({ t: 'ready', device: deviceId, info: this.services.hostInfo() })
+    const requests = this.services.requests()
+    if (requests.length > 0) this.notify(requests)
+  }
+
+  /** Tell a connected phone which devices are waiting. Older apps ignore this. */
+  notify(requests: object[]): void {
+    if (this.deviceId !== undefined) this.send({ t: 'requests', v: requests })
   }
 
   private proves(publicKey: string, subject: string, signature: unknown): boolean {

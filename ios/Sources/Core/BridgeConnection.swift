@@ -46,6 +46,8 @@ struct BridgeTarget: Sendable {
 enum BridgeCredential: Sendable {
     case ticket(String, deviceName: String, model: String)
     case device(String, deviceName: String)
+    /// No code: the owner approves this device on the Mac or on a paired one.
+    case approval(deviceName: String, model: String)
 }
 
 struct BridgeWelcome: Sendable {
@@ -72,6 +74,9 @@ actor BridgeConnection {
     private let socket: NWConnection
     private let target: BridgeTarget
     nonisolated let address: String
+    /// Devices waiting to be let in to this Mac, each time the list changes.
+    nonisolated let joiners: AsyncStream<JSON>
+    private let joinersChanged: AsyncStream<JSON>.Continuation
 
     private var sinks: [Int: Sink] = [:]
     private var nextID = 1
@@ -127,6 +132,7 @@ actor BridgeConnection {
         self.queue = queue
         self.target = target
         address = host
+        (joiners, joinersChanged) = AsyncStream<JSON>.makeStream(bufferingPolicy: .bufferingNewest(1))
 
         let tls = NWProtocolTLS.Options()
         let security = tls.securityProtocolOptions
@@ -178,7 +184,10 @@ actor BridgeConnection {
     }
 
     private func authenticate(nonce: String, credential: BridgeCredential, key: DeviceKey) async throws -> BridgeWelcome {
-        let subject = switch credential { case .ticket(let subject, _, _), .device(let subject, _): subject }
+        let subject = switch credential {
+        case .ticket(let subject, _, _), .device(let subject, _): subject
+        case .approval: key.publicKey.base64EncodedString()
+        }
         let statement = ["dsh-remote-bridge/1", target.hostID, target.fingerprint, nonce, subject].joined(separator: "\n")
         let signature = JSON(try key.signature(for: statement).base64EncodedString())
         let message: JSON
@@ -188,16 +197,24 @@ actor BridgeConnection {
             message = ["t": "pair", "ticket": JSON(ticket), "key": publicKey, "name": JSON(name), "model": JSON(model), "sig": signature]
         case .device(let device, let name):
             message = ["t": "auth", "device": JSON(device), "name": JSON(name), "sig": signature]
+        case .approval(let name, let model):
+            message = ["t": "ask", "key": JSON(subject), "name": JSON(name), "model": JSON(model), "sig": signature]
         }
+        // Someone has to walk over and approve, so that one waits longer.
+        let patience: Duration = if case .approval = credential { .seconds(190) } else { .seconds(10) }
         let deadline = Task {
-            try await Task.sleep(for: .seconds(10))
+            try await Task.sleep(for: patience)
             self.finish(.timedOut)
         }
         defer { deadline.cancel() }
-        let welcome = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<BridgeWelcome, any Error>) in
-            if let ending { return continuation.resume(throwing: ending) }
-            admission = continuation
-            transmit(message)
+        let welcome = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<BridgeWelcome, any Error>) in
+                if let ending { return continuation.resume(throwing: ending) }
+                admission = continuation
+                transmit(message)
+            }
+        } onCancel: {
+            Task { await self.close() }
         }
         startHeartbeat()
         return welcome
@@ -319,6 +336,7 @@ actor BridgeConnection {
         admission = nil
         let open = sinks.values
         sinks.removeAll()
+        joinersChanged.finish()
         for sink in open { settle(sink, with: error) }
         for waiter in closeWaiters { waiter.resume(returning: error) }
         closeWaiters.removeAll()
@@ -380,6 +398,7 @@ actor BridgeConnection {
             guard let device = message.device.string else { return finish(.closed) }
             admission?.resume(returning: BridgeWelcome(deviceID: device, info: message.info))
             admission = nil
+        case "requests": joinersChanged.yield(message.v)
         case "denied":
             finish(.denied(code: message.code.string ?? "", message: message.message.string ?? "Your Mac refused the connection."))
         default: break

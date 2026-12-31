@@ -1,6 +1,13 @@
 import Foundation
 import Observation
 
+/// A device without a pairing code that is asking to be let in.
+struct Joiner: Identifiable, Hashable, Sendable {
+    var id: String
+    var name: String
+    var code: String
+}
+
 struct Project: Identifiable, Hashable, Sendable {
     var id: String
     var title: String
@@ -99,6 +106,7 @@ final class MacSession: Identifiable {
     private(set) var archivedIDs: Set<String> = []
     private(set) var pinnedIDs: [String] = []
     private(set) var requests: [PendingRequest] = []
+    private(set) var joiners: [Joiner] = []
 
     private(set) var modelGroups: [ModelGroup] = []
     private(set) var defaultModel: ModelChoice?
@@ -226,10 +234,23 @@ final class MacSession: Identifiable {
                 await self.follow(link, "session/control") { self.receive(control: $0) }
             }
             group.addTask { await self.loadCatalogs(link) }
+            group.addTask { for await list in link.joiners { await self.receive(joiners: list) } }
             _ = await link.waitUntilClosed()
             group.cancelAll()
         }
         requests.removeAll()
+        joiners.removeAll()
+    }
+
+    private func receive(joiners list: JSON) {
+        joiners = list.array.compactMap { item in
+            item.id.string.map { Joiner(id: $0, name: item.name.string ?? "iPhone", code: item.code.string ?? "") }
+        }
+    }
+
+    func answer(_ joiner: Joiner, approve: Bool) async throws {
+        joiners.removeAll { $0.id == joiner.id }
+        try await call(approve ? "bridge/approve" : "bridge/deny", ["id": JSON(joiner.id)])
     }
 
     private func follow(_ link: BridgeConnection, _ endpoint: String, _ receive: @MainActor (JSON) -> Void) async {
