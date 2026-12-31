@@ -1,2 +1,4 @@
 APP_BUNDLE_ID = com.yourname.dshremote
 DEVELOPMENT_TEAM = YOURTEAMID
+// Optional: your own notification relay, for example https:/$()/relay.example.workers.dev
+PUSH_RELAY_URL =

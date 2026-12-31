@@ -20,16 +20,19 @@ This is an unofficial project. It is not made or endorsed by DeepSeek.
 - Manage projects, browse and search their files, and open a terminal
 - Manage plug-ins, MCP servers, schedules, models, API keys and DSH's settings
 - Pair with several Macs and switch between them
+- Get a notification when a chat needs you or a scheduled task finishes (not in sideloaded copies)
+- Back up your list of Macs to iCloud, if you want to, and approve new devices without a code
+- See whether your Mac's DSH is up to date
 - Adapts to iPhone, iPad and iPhone Duo
 
 ## Install
 
 ### 1. The plug-in, on your Mac
 
-Download `dsh-remote-bridge-1.0.3.tgz` from the latest release, then:
+Download `dsh-remote-bridge-1.0.4.tgz` from the latest release, then:
 
 ```sh
-dsh plugin --profile desktop add ./dsh-remote-bridge-1.0.3.tgz
+dsh plugin --profile desktop add ./dsh-remote-bridge-1.0.4.tgz
 ```
 
 DSH picks it up while running. If **Settings > iPhone Remote** does not appear,
@@ -74,12 +77,21 @@ The wire format is in [docs/PROTOCOL.md](docs/PROTOCOL.md).
 ## Privacy
 
 The app collects no data. Chats, keys and settings go between your device and
-your Mac, and nowhere else.
+your Mac, and nowhere else, with two optional exceptions:
+
+- **Notifications** pass through a small [relay](relay/) and Apple. Your Mac
+  encrypts each one with a key only your device has, so neither can read it. The
+  relay keeps no logs and no list of devices.
+- **iCloud backup** puts each Mac's name, addresses and certificate fingerprint
+  in your iCloud Keychain, never a key. A new device still needs your approval.
+
+To show whether DSH is up to date, your Mac asks DeepSeek's update server for the
+newest version number.
 
 ## Limits
 
-- No push notifications. iOS suspends the app in the background, and pushing
-  would need a server in between. The app reconnects when you open it.
+- Sideloaded copies get no notifications: Apple only delivers them to the signed
+  App Store and TestFlight app.
 - Signing in to a DeepSeek account ends in a browser on the Mac, so do that in
   DSH there. API keys can be set from the app.
 - macOS permission prompts have to be answered at the Mac.
