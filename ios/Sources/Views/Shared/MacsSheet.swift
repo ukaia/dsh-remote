@@ -57,7 +57,7 @@ private struct MacRow: View {
             }
             switch session.status {
             case .offline(let message):
-                Text("It may be asleep or on another network. Your pairing is fine. \(message)").font(.footnote).foregroundStyle(.secondary)
+                Text("\(message) Your pairing is fine.").font(.footnote).foregroundStyle(.secondary)
                 Button("Try Again") { session.reconnect() }.buttonStyle(.dsh).controlSize(.small)
             case .unpaired:
                 Text("This Mac no longer accepts this device. Scan a new code to connect again. Your name for it and your settings stay.").font(.footnote).foregroundStyle(.secondary)

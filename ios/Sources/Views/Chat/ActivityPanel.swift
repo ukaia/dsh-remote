@@ -125,7 +125,7 @@ private struct ActivityRow: View {
                     Text(title).lineLimit(2).foregroundStyle(state == .done ? .secondary : .primary).frame(maxWidth: .infinity, alignment: .leading)
                     if let date { ShortTime(date: date) }
                 }
-                if let detail, !detail.isEmpty { Text(detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }
+                if let detail, !detail.isEmpty { Text(detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(2) }
             }
         }
         .padding(.vertical, 8).contentShape(.rect)

@@ -28,16 +28,23 @@ struct ChatScreen: View {
                 ToolbarItem(placement: .principal) { ChatTitle(title: title, project: project, isBesideList: isSplit) }
                 ChatToolbar(chat: chat, runner: runner, isInProject: project != nil)
             }
-            .inspector(isPresented: Bindable(router).isShowingActivity) {
+            .inspector(isPresented: showsActivity(beside: true)) {
                 // A hidden panel would still add its close button to the chat's bar.
-                Group { if router.isShowingActivity { ActivityPanel(chat: chat, project: project) } }
+                Group { if router.isShowingActivity, isSplit { ActivityPanel(chat: chat, project: project) } }
                     .inspectorColumnWidth(min: 260, ideal: 320, max: 380)
-                    .presentationDetents([.medium, .large])
+            }
+            // On a narrow screen an inspector turns into a sheet without its title and close button.
+            .sheet(isPresented: showsActivity(beside: false)) {
+                ActivityPanel(chat: chat, project: project).environment(\.isSplit, false).presentationDetents([.medium, .large])
             }
             .onChange(of: FollowKey(chatID: chat.chatID, connection: session.connection.map(ObjectIdentifier.init)), initial: true) { chat.follow(session.connection) }
             .onChange(of: chat.chatID) { router.startedChatID = chat.chatID }
             .onChange(of: chat.summary?.isUnread, initial: true) { if let summary = chat.summary { session.markRead(summary) } }
             .errorAlert(runner)
+    }
+
+    private func showsActivity(beside: Bool) -> Binding<Bool> {
+        Binding { router.isShowingActivity && isSplit == beside } set: { if isSplit == beside { router.isShowingActivity = $0 } }
     }
 
     private var title: String { chat.summary?.displayTitle ?? String(localized: "New chat") }
