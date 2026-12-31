@@ -61,14 +61,17 @@ private struct ProjectGeneral: View {
     @State private var runner = ActionRunner()
     @State private var name = ""
     @State private var defaults = ProjectDefaults()
-    @State private var isPickingIcon = false
 
     var body: some View {
         Group {
             Section {
+                // On one row: a modifier on the whole group would be repeated on every section.
                 LabeledContent("Name") { TextField("Name", text: $name).multilineTextAlignment(.trailing).onSubmit(rename) }
-                Button { isPickingIcon = true } label: {
-                    LabeledContent("Icon") { ProjectIcon(projectID: project.id) }.foregroundStyle(Theme.label).contentShape(.rect)
+                    .onAppear { if name.isEmpty { name = project.title } }
+                    .onDisappear(perform: rename)
+                    .errorAlert(runner)
+                NavigationLink { ProjectIconPicker(project: project) } label: {
+                    LabeledContent("Icon") { ProjectIcon(projectID: project.id) }
                 }
                 LabeledContent("Folder") { Text(session.shortPath(project.path)).lineLimit(2).textSelection(.enabled) }
             }
@@ -88,11 +91,8 @@ private struct ProjectGeneral: View {
                 }
             } header: { Text("New chats") } footer: { Text("Applies to chats you start from this device.") }
         }
-        .onAppear { name = project.title; defaults = .load(project.id) }
-        .onDisappear(perform: rename)
+        .onAppear { defaults = .load(project.id) }
         .onChange(of: defaults) { defaults.save(project.id) }
-        .sheet(isPresented: $isPickingIcon) { ProjectIconPicker(project: project) }
-        .errorAlert(runner)
     }
 
     private func rename() {

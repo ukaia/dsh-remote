@@ -51,8 +51,6 @@ struct ProjectIcon: View {
 struct ProjectIconPicker: View {
     let project: Project
     @AppStorage private var saved: Data?
-    @Environment(\.dismiss) private var dismiss
-
     init(project: Project) {
         self.project = project
         _saved = AppStorage(ProjectLook.key(project.id))
@@ -62,33 +60,30 @@ struct ProjectIconPicker: View {
     private func save(_ change: (inout ProjectLook) -> Void) { var next = look; change(&next); saved = try? JSONEncoder().encode(next) }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 28) {
-                    HStack(spacing: 12) {
-                        ForEach(ProjectLook.tints.indices, id: \.self) { tint in
-                            Button { save { $0.tint = tint } } label: {
-                                Circle().fill(ProjectLook.tints[tint]).padding(4).overlay { if look.tint == tint { Circle().strokeBorder(Theme.label, lineWidth: 2) } }
-                                    .frame(maxWidth: 40).aspectRatio(1, contentMode: .fit)
-                            }
-                            .accessibilityLabel("Color \(tint + 1)").accessibilityAddTraits(look.tint == tint ? .isSelected : [])
+        ScrollView {
+            VStack(spacing: 28) {
+                HStack(spacing: 12) {
+                    ForEach(ProjectLook.tints.indices, id: \.self) { tint in
+                        Button { save { $0.tint = tint } } label: {
+                            Circle().fill(ProjectLook.tints[tint]).padding(4).overlay { if look.tint == tint { Circle().strokeBorder(Theme.label, lineWidth: 2) } }
+                                .frame(maxWidth: 40).aspectRatio(1, contentMode: .fit)
                         }
-                    }
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 52), spacing: 12)], spacing: 12) {
-                        ForEach(ProjectLook.symbols, id: \.self) { symbol in
-                            Button { save { $0.symbol = symbol } } label: {
-                                Image(systemName: symbol).font(.title3).foregroundStyle(look.symbol == symbol ? look.color : Theme.secondaryLabel)
-                                    .frame(width: 52, height: 52).background(look.symbol == symbol ? look.color.opacity(0.18) : Theme.inset, in: .circle)
-                            }
-                            .accessibilityAddTraits(look.symbol == symbol ? .isSelected : [])
-                        }
+                        .accessibilityLabel("Color \(tint + 1)").accessibilityAddTraits(look.tint == tint ? .isSelected : [])
                     }
                 }
-                .buttonStyle(.plain).padding(20)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 52), spacing: 12)], spacing: 12) {
+                    ForEach(ProjectLook.symbols, id: \.self) { symbol in
+                        Button { save { $0.symbol = symbol } } label: {
+                            Image(systemName: symbol).font(.title3).foregroundStyle(look.symbol == symbol ? look.color : Theme.secondaryLabel)
+                                .frame(width: 52, height: 52).background(look.symbol == symbol ? look.color.opacity(0.18) : Theme.inset, in: .circle)
+                        }
+                        .accessibilityAddTraits(look.symbol == symbol ? .isSelected : [])
+                    }
+                }
             }
-            .navigationTitle(project.title).navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", systemImage: "checkmark") { dismiss() } } }
+            .buttonStyle(.plain).padding(20)
         }
-        .presentationDetents([.medium, .large])
+        .background(Theme.base, ignoresSafeAreaEdges: .all)
+        .navigationTitle("Icon").navigationBarTitleDisplayMode(.inline)
     }
 }

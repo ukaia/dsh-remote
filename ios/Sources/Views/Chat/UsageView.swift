@@ -18,14 +18,23 @@ enum ToolbarImage {
         .renderingMode(.original)
     }
 
-    /// The checklist, with a dot while something works.
+    /// A short thread of steps, one done and one to do, with a dot while something works.
     static func activity(isWorking: Bool) -> Image {
-        guard isWorking else { return Image(systemName: "checklist") }
-        return Image(size: CGSize(width: 30, height: 28)) { context in
-            context.draw(Text(Image(systemName: "checklist")).font(.system(size: 19)).foregroundStyle(Theme.label), at: CGPoint(x: 14, y: 15))
-            context.fill(Path(ellipseIn: CGRect(x: 21, y: 0, width: 9, height: 9)), with: .color(Theme.link))
+        let image = Image(size: CGSize(width: 27, height: 27)) { context in
+            // Drawn on a 24 point grid, sized to sit level with the symbols beside it.
+            context.scaleBy(x: 1.125, y: 1.125)
+            let ink = GraphicsContext.Shading.color(Theme.label)
+            let stroke = StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round)
+            var marks = Path()
+            marks.addLines([CGPoint(x: 3.5, y: 7), CGPoint(x: 6.5, y: 10), CGPoint(x: 11.5, y: 4)])
+            marks.addEllipse(in: CGRect(x: 3.5, y: 14, width: 7, height: 7))
+            marks.move(to: CGPoint(x: 14.5, y: 17.5))
+            marks.addLine(to: CGPoint(x: 20.5, y: 17.5))
+            context.stroke(marks, with: ink, style: stroke)
+            if isWorking { context.fill(Path(ellipseIn: CGRect(x: 14, y: 2.5, width: 8.5, height: 8.5)), with: .color(Theme.link)) }
         }
-        .renderingMode(.original)
+        // As a template it follows the button's tint and dims with it; the dot needs its own color.
+        return image.renderingMode(isWorking ? .original : .template)
     }
 }
 
