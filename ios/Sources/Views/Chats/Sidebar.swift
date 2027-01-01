@@ -60,6 +60,13 @@ struct Sidebar: View {
         .safeAreaBar(edge: .bottom) {
             if sideRail == 0 || isSearchOpen { SidebarBar(query: $search.query, selection: $selection, isSearchOpen: $isSearchOpen) }
         }
+        .sideRail {
+            GlobalRailControls()
+        } lower: {
+            SideRailButton(title: "Settings", symbol: "gearshape") { router.isShowingSettings = true }
+            SideRailButton(title: "Search", symbol: "magnifyingglass") { isSearchOpen = true }
+            NewChatButton(selection: $selection, size: SideRailButton.size)
+        }
         .overlay {
             if session.isOnline, session.hasLoadedChats, session.recentChats.isEmpty, !search.isActive {
                 ContentUnavailableView("No chats yet", systemImage: "bubble.left", description: Text("Start a chat to put DSH to work."))
@@ -69,16 +76,6 @@ struct Sidebar: View {
         .task(id: search.query) { await search.run(in: session) }
         .toolbar {
             ToolbarItem(placement: .principal) { Wordmark { isShowingMacs = true } }
-            GlobalToolbarControls()
-            if sideRail > 0 {
-                ToolbarSpacer(.fixed, placement: .topBarTrailing)
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button("Settings", systemImage: "gearshape") { router.isShowingSettings = true }
-                    Button("Search", systemImage: "magnifyingglass") { isSearchOpen = true }
-                }
-                ToolbarSpacer(.fixed, placement: .topBarTrailing)
-                ToolbarItem(placement: .topBarTrailing) { NewChatButton(selection: $selection, size: 50) }
-            }
         }
         .sheet(isPresented: $isShowingMacs) { MacsSheet() }
         .sheet(isPresented: $isShowingArchive) { ArchivedChatsView() }
@@ -512,7 +509,6 @@ private struct ColumnHeader: ViewModifier {
             ToolbarItem(placement: .topBarLeading) {
                 Button("Back", systemImage: "chevron.left") { if !router.sidePath.isEmpty { router.sidePath.removeLast() } }
             }
-            GlobalToolbarControls()
         }
     }
 }

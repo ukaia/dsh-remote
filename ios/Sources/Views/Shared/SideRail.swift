@@ -9,15 +9,60 @@ extension EnvironmentValues {
 extension View {
     /// The way back to the list from a screen the app can open on.
     func listButton(isShown: Bool = true) -> some View { modifier(ListButton(isShown: isShown)) }
+
+    /// A closed-Duo list rail with independent upper and bottom-anchored zones.
+    func sideRail<Upper: View, Lower: View>(
+        @ViewBuilder upper: @escaping () -> Upper,
+        @ViewBuilder lower: @escaping () -> Lower
+    ) -> some View { modifier(SideRail(upper: upper, lower: lower)) }
 }
 
-/// Account-wide controls use native toolbar placement. On a closed Duo iOS puts
-/// them in the upper side rail; on other layouts they remain in the navigation bar.
-struct GlobalToolbarControls: ToolbarContent {
-    var body: some ToolbarContent {
-        ToolbarItem(placement: .topBarTrailing) { NeedsAttentionButton() }
-        ToolbarSpacer(.fixed, placement: .topBarTrailing)
-        ToolbarItem(placement: .topBarTrailing) { DefaultProviderUsageButton() }
+private struct SideRail<Upper: View, Lower: View>: ViewModifier {
+    @ViewBuilder let upper: () -> Upper
+    @ViewBuilder let lower: () -> Lower
+    @Environment(\.sideRail) private var width
+
+    func body(content: Content) -> some View {
+        content.overlay {
+            if width > 0 {
+                GeometryReader { page in
+                    VStack(spacing: 0) {
+                        GlassEffectContainer(spacing: 10) { VStack(spacing: 10) { upper() } }
+                            .padding(.top, page.safeAreaInsets.top)
+                        Spacer(minLength: 0)
+                        GlassEffectContainer(spacing: 10) { VStack(spacing: 10) { lower() } }
+                    }
+                    .foregroundStyle(Theme.label).dynamicTypeSize(...DynamicTypeSize.xLarge)
+                    .padding(.bottom, 8)
+                    .frame(width: width, height: page.size.height)
+                    .offset(x: page.size.width + page.safeAreaInsets.trailing - width)
+                }
+                .ignoresSafeArea(.keyboard)
+            }
+        }
+    }
+}
+
+/// The closed-Duo list's upper status controls. Both use the same rail styling.
+struct GlobalRailControls: View {
+    var body: some View {
+        NeedsAttentionButton()
+        DefaultProviderUsageButton()
+    }
+}
+
+struct SideRailButton: View {
+    static let size: CGFloat = 50
+    let title: LocalizedStringKey
+    let symbol: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol).labelStyle(.iconOnly).font(.title3)
+                .frame(width: SideRailButton.size, height: SideRailButton.size).contentShape(.circle)
+        }
+        .buttonStyle(.plain).glassEffect(.regular.interactive(), in: .circle)
     }
 }
 
@@ -27,8 +72,10 @@ private struct NeedsAttentionButton: View {
 
     var body: some View {
         Button { isShowingAttention = true } label: {
-            Label("Needs Attention", systemImage: "bell").labelStyle(.iconOnly)
+            Label("Needs Attention", systemImage: "bell").labelStyle(.iconOnly).font(.title3)
+                .frame(width: SideRailButton.size, height: SideRailButton.size).contentShape(.circle)
         }
+        .buttonStyle(.plain).glassEffect(.regular.interactive(), in: .circle)
         .overlay(alignment: .topTrailing) {
             if !session.requests.isEmpty {
                 Text(session.requests.count > 99 ? "99+" : "\(session.requests.count)")
@@ -44,7 +91,7 @@ private struct NeedsAttentionButton: View {
 }
 
 /// The default model provider's remaining allowance. The full account screen
-/// owns errors and refreshing; the toolbar stays neutral when no percentage exists.
+/// owns errors and refreshing; the rail stays neutral when no percentage exists.
 private struct DefaultProviderUsageButton: View {
     @Environment(MacSession.self) private var session
     @State private var account: ProviderAccount?
@@ -61,8 +108,11 @@ private struct DefaultProviderUsageButton: View {
     var body: some View {
         Button { isShowingAccount = true } label: {
             Label { Text("Usage Allowance") } icon: { ToolbarImage.allowance(remaining) }.labelStyle(.iconOnly)
+                .frame(width: SideRailButton.size, height: SideRailButton.size).contentShape(.circle)
         }
+        .buttonStyle(.plain).glassEffect(.regular.interactive(), in: .circle)
         .disabled(provider == nil || !session.isOnline)
+        .opacity(provider == nil || !session.isOnline ? 0.4 : 1)
         .accessibilityValue(remaining.map { Text("\(ProviderAccount.formatRemaining($0)) remaining") } ?? Text("Not reported"))
         .accessibilityHint("Shows the default model provider's account and usage")
         .task(id: LoadKey(provider: provider, connection: session.connection.map(ObjectIdentifier.init))) { await load() }

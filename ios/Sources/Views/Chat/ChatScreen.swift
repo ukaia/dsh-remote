@@ -324,18 +324,9 @@ private struct LiveTail: View {
 }
 
 private struct WorkingIndicator: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     var body: some View {
         HStack(spacing: 6) {
-            if reduceMotion {
-                Narwhal(width: 22, relativeTo: .subheadline)
-            } else {
-                // Sways like a whale treading water, as DSH's does.
-                Narwhal(width: 22, relativeTo: .subheadline).phaseAnimator([-6.0, 5.0]) { whale, angle in
-                    whale.rotationEffect(.degrees(angle), anchor: .init(x: 0.5, y: 0.6)).offset(y: angle < 0 ? -1 : 1)
-                } animation: { _ in .easeInOut(duration: 0.9) }
-            }
+            Narwhal(width: 22, relativeTo: .subheadline)
             Text("Working")
         }
         .font(.subheadline).foregroundStyle(.secondary)
@@ -353,8 +344,6 @@ private struct ChatToolbar: ToolbarContent {
     @State private var title = ""
 
     var body: some ToolbarContent {
-        GlobalToolbarControls()
-        ToolbarSpacer(.fixed, placement: .topBarTrailing)
         ToolbarItemGroup(placement: .topBarTrailing) {
             if chat.chatID != nil {
                 Button { sheet = .usage } label: { Label { Text("Usage") } icon: { ToolbarImage.usage(chat.summary?.contextUse) } }
@@ -363,7 +352,7 @@ private struct ChatToolbar: ToolbarContent {
             if isInProject {
                 Button("Project Activity", systemImage: "checklist") { router.isShowingActivity.toggle() }
                     .accessibilityValue(hasActivity ? Text("Working") : Text(verbatim: ""))
-            } else {
+            } else if chat.chatID != nil {
                 Button("Macs", systemImage: session.isOnline ? "desktopcomputer" : "desktopcomputer.trianglebadge.exclamationmark") { sheet = .macs }
             }
             Menu("More", systemImage: "ellipsis") {
