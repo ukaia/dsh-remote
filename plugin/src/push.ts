@@ -17,6 +17,13 @@ export interface Alert {
 
 export type ActivityStatus = 'working' | 'waiting' | 'finished' | 'failed'
 
+/** The approval a waiting chat's activity offers to answer. Questions have none. */
+export interface ActivityAsk {
+  /** The same opaque ID as the alert's and the forwarded request's. */
+  readonly approval: string
+  readonly tool: string
+}
+
 export interface ActivityEvent {
   /** The main chat the activity belongs to. */
   readonly chat: string
@@ -24,6 +31,10 @@ export interface ActivityEvent {
   readonly status: ActivityStatus
   /** Unix seconds when this state happened. */
   readonly timestamp?: number
+  /** What is being waited for, while `status` is `waiting`. */
+  readonly ask?: ActivityAsk
+  /** How long the turn took, once it is over. Measured here, since a phone's clock can differ. */
+  readonly seconds?: number
   /** Host turn identity, when supplied directly instead of through the watcher metadata. */
   readonly turn?: number
   readonly turnStart?: boolean
@@ -142,6 +153,8 @@ interface ActivityState {
   readonly status: ActivityStatus
   readonly title: string
   readonly seq: number
+  readonly ask?: ActivityAsk
+  readonly seconds?: number
   /** Host turn identity this state belongs to, when the event came from the host watcher. */
   readonly turn?: number
 }
@@ -271,7 +284,11 @@ class ActivityHub {
       }
     }
     const title = event.title === DEFAULT_TITLE && previous !== undefined && previous.title !== DEFAULT_TITLE ? previous.title : event.title
-    const state: ActivityState = { chat: event.chat, status: event.status, title, seq, ...(turn !== undefined && { turn }) }
+    const state: ActivityState = {
+      chat: event.chat, status: event.status, title, seq, ...(turn !== undefined && { turn }),
+      ...(event.status === 'waiting' && event.ask !== undefined && { ask: event.ask }),
+      ...(terminalStatus(event.status) && event.seconds !== undefined && { seconds: event.seconds }),
+    }
     record.state = state
     // A newer state (terminal or nonterminal) replaces any pending retry for the previous one.
     this.clearRetry(record)
@@ -433,7 +450,11 @@ class ActivityHub {
       // A target registered before the first turn event adopts that first delivered turn only.
       if (info !== undefined && info.turn === undefined && state.turn !== undefined) info.turn = state.turn
       try {
-        const text = JSON.stringify({ t: state.title.slice(0, 120), s: state.status, b: target.startedAt, c: chat, h: this.store.identity.hostId })
+        const text = JSON.stringify({
+          t: state.title.slice(0, 120), s: state.status, b: target.startedAt, c: chat, h: this.store.identity.hostId,
+          ...(state.ask !== undefined && { r: state.ask.approval, n: state.ask.tool.slice(0, 80) }),
+          ...(state.seconds !== undefined && { d: state.seconds }),
+        })
         const response = await post(new URL('/v1/activity', target.relay), {
           method: 'POST', signal: AbortSignal.timeout(10_000), headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ address: target.address, state: seal(text, target.key), event: ending ? 'end' : 'update', timestamp }),
@@ -537,6 +558,12 @@ interface RequestLike {
 }
 
 /**
+ * One ID per approval, shared by its alert, its Live Activity, and the request DSH forwards to the phone,
+ * so an answer can only reach the request it was given for. Whichever listener runs first assigns it.
+ */
+const approvalID = (request: RequestLike): string => request.dshRemoteApprovalId ??= randomUUID()
+
+/**
  * Watch DSH for moments worth an alert. Each listener passes on what it sees unchanged,
  * so DSH answers requests exactly as it would without this plug-in.
  */
@@ -552,9 +579,7 @@ export function watch(ctx: Pick<HostContext, 'on'>, notify: (alert: Alert) => vo
   ctx.on('approval/request', (request: RequestLike, next: () => unknown) => {
     // DSH's forwarding listener copies every enumerable request field, so the ID must be on
     // the request before it runs; prepend makes this listener run ahead of that one.
-    const approval = randomUUID()
-    request.dshRemoteApprovalId = approval
-    waiting(request, `Needs your approval to use ${request.toolName ?? 'a tool'}.`, approval)
+    waiting(request, `Needs your approval to use ${request.toolName ?? 'a tool'}.`, approvalID(request))
     return next()
   }, { prepend: true })
   ctx.on('user-questions/request', (request: RequestLike, next: () => unknown) => {
@@ -610,10 +635,12 @@ export function watchActivity(
   // An outstanding request proves work was active even after a plug-in reload. Only an observed
   // turn/end for the request's session or mapped parent means work is no longer running.
   const ended = new Set<string>()
-  const pending = new Map<string, Set<symbol>>()
+  /** Open requests per chat, oldest first. The activity shows the oldest, as the app does. */
+  const pending = new Map<string, Map<symbol, ActivityAsk | undefined>>()
   const titles = new Map<string, string>()
   /** Host turn identity currently running for each session/parent chat. */
   const turns = new Map<string, number>()
+  const began = new Map<string, number>()
   let chain: Promise<void> = Promise.resolve()
   const later = (task: () => Promise<void>): void => {
     chain = chain.then(task).catch(() => {})
@@ -624,8 +651,8 @@ export function watchActivity(
     else if (!titles.has(chat.id)) titles.set(chat.id, chat.title)
     return chat
   }
-  const emit = (chat: string, title: string, status: ActivityStatus, seq: number, at: number, turn?: number, turnStart = false): void => {
-    const event: ActivityEvent = { chat, title, status, timestamp: Math.floor(at / 1000) }
+  const emit = (chat: string, title: string, status: ActivityStatus, seq: number, at: number, turn?: number, turnStart = false, details: Pick<ActivityEvent, 'ask' | 'seconds'> = {}): void => {
+    const event: ActivityEvent = { chat, title, status, timestamp: Math.floor(at / 1000), ...details }
     eventMeta.set(event, { seq, ...(turn !== undefined && { turn }), ...(turnStart && { turnStart: true }) })
     notify(event)
   }
@@ -640,7 +667,11 @@ export function watchActivity(
     }
     return turn
   }
-  const request = (req: RequestLike, next: () => unknown): unknown => {
+  const oldest = (chat: string): Pick<ActivityEvent, 'ask'> => {
+    const ask = pending.get(chat)?.values().next().value
+    return ask === undefined ? {} : { ask }
+  }
+  const request = (req: RequestLike, next: () => unknown, ask?: ActivityAsk): unknown => {
     const session = req.agent?.session?.id
     if (typeof session !== 'string') return next()
     const token = Symbol('request')
@@ -649,10 +680,10 @@ export function watchActivity(
     const mapping = chatFor(session)
     later(async () => {
       const chat = await mapping
-      const set = pending.get(chat.id) ?? new Set<symbol>()
-      set.add(token)
-      pending.set(chat.id, set)
-      emit(chat.id, chat.title, 'waiting', askedSeq, askedAt, turnFor(session, chat.id))
+      const open = pending.get(chat.id) ?? new Map<symbol, ActivityAsk | undefined>()
+      open.set(token, ask)
+      pending.set(chat.id, open)
+      emit(chat.id, chat.title, 'waiting', askedSeq, askedAt, turnFor(session, chat.id), false, oldest(chat.id))
     })
     const settled = (resume: boolean): void => {
       const doneSeq = nextSequence()
@@ -660,14 +691,14 @@ export function watchActivity(
       const endedThen = new Set(ended)
       later(async () => {
         const chat = await mapping
-        const set = pending.get(chat.id)
-        const had = set?.delete(token) ?? false
-        if (set !== undefined && set.size === 0) pending.delete(chat.id)
-        if (!resume || !had) return
-        // Another helper's request may still be waiting on the same parent chat.
-        if ((pending.get(chat.id)?.size ?? 0) > 0) return
-        // An observed turn/end for the original session or mapped parent suppresses the resume.
-        if (!endedThen.has(session) && !endedThen.has(chat.id)) emit(chat.id, chat.title, 'working', doneSeq, doneAt, turnFor(session, chat.id))
+        const open = pending.get(chat.id)
+        const had = open?.delete(token) ?? false
+        if (open !== undefined && open.size === 0) pending.delete(chat.id)
+        // An observed turn/end for the original session or mapped parent suppresses the update.
+        if (!had || endedThen.has(session) || endedThen.has(chat.id)) return
+        // Another request may still be waiting on the same chat. Its activity must not keep offering the one just answered.
+        if (pending.has(chat.id)) emit(chat.id, chat.title, 'waiting', doneSeq, doneAt, turnFor(session, chat.id), false, oldest(chat.id))
+        else if (resume) emit(chat.id, chat.title, 'working', doneSeq, doneAt, turnFor(session, chat.id))
       })
     }
     let result: unknown
@@ -684,8 +715,9 @@ export function watchActivity(
     settled(true)
     return result
   }
-  ctx.on('approval/request', request, { prepend: true })
-  ctx.on('user-questions/request', request, { prepend: true })
+  ctx.on('approval/request', (req: RequestLike, next: () => unknown) =>
+    request(req, next, { approval: approvalID(req), tool: req.toolName ?? 'tool' }), { prepend: true })
+  ctx.on('user-questions/request', (req: RequestLike, next: () => unknown) => request(req, next), { prepend: true })
   ctx.on('session/event', (session: SessionLike, event: EventLike) => {
     const id = session.id
     if (typeof id !== 'string') return
@@ -696,6 +728,10 @@ export function watchActivity(
     const status: ActivityStatus = starting ? 'working' : event.data?.reason?.kind === 'error' ? 'failed' : 'finished'
     const seq = nextSequence()
     const at = now()
+    const since = began.get(id)
+    if (starting) began.set(id, at)
+    else began.delete(id)
+    const length = starting || since === undefined ? {} : { seconds: Math.max(0, Math.round((at - since) / 1000)) }
     let turn: number
     if (starting) {
       turn = seq
@@ -708,7 +744,7 @@ export function watchActivity(
       // Nothing is showing this chat yet; record state locally without a session/list RPC.
       // Main sessions use their session id as the chat id; helper ids are never registered.
       pending.delete(id)
-      emit(id, titles.get(id) ?? DEFAULT_TITLE, status, seq, at, turn, starting)
+      emit(id, titles.get(id) ?? DEFAULT_TITLE, status, seq, at, turn, starting, length)
       return
     }
     later(async () => {
@@ -723,7 +759,7 @@ export function watchActivity(
         turns.delete(chat.id)
       }
       pending.delete(chat.id)
-      emit(chat.id, chat.title, status, seq, at, turn, starting)
+      emit(chat.id, chat.title, status, seq, at, turn, starting, length)
     })
   })
 }

@@ -1,3 +1,4 @@
+import AppIntents
 import SwiftUI
 
 @main
@@ -11,6 +12,7 @@ struct DSHRemoteApp: App {
         _app = State(initialValue: app)
         // Notification actions can arrive before the first view appears on a cold launch.
         delegate.model = app
+        AppDependencyManager.shared.add(dependency: ApprovalResponder { await app.answerFromTile($0, on: $1, outcome: $2) })
     }
 
     var body: some Scene {

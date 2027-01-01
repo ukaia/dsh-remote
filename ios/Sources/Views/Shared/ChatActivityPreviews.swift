@@ -1,24 +1,29 @@
 import Foundation
 import SwiftUI
 
+// Layout only. A preview skips the encryption and the widget's sandbox, so it cannot show that a real tile works.
 #if DEBUG
 private extension ChatActivityPayload {
-    static func preview(_ status: ChatActivityStatus) -> ChatActivityPayload {
-        ChatActivityPayload(title: "Build the release notes", status: status, startedAt: Int(Date.now.timeIntervalSince1970) - 65, chat: "preview", host: "preview")
+    static func preview(_ status: ChatActivityStatus, tool: String? = nil, answer: ChatActivityAnswer? = nil) -> ChatActivityPayload {
+        ChatActivityPayload(
+            title: "Write the release notes", status: status, startedAt: Int(Date.now.timeIntervalSince1970) - 65, chat: "preview", host: "preview",
+            approval: tool == nil ? nil : "preview", tool: tool, answer: answer, seconds: status == .finished || status == .failed ? 194 : nil
+        )
     }
 }
 
-#Preview("Live Activity — Working") {
-    ChatActivityLockScreenView(payload: .preview(.working))
-}
-
-#Preview("Live Activity — Waiting") {
-    ChatActivityLockScreenView(payload: .preview(.waiting))
-}
-
-#Preview("Live Activity — Expanded") {
-    ChatActivityExpandedView(payload: .preview(.working))
+#Preview("Live Activity — Every state") {
+    ScrollView {
+        VStack(spacing: 12) {
+            ForEach(Array([
+                ChatActivityPayload.preview(.working), .preview(.waiting, tool: "bash"), .preview(.waiting, tool: "bash", answer: .sending),
+                .preview(.waiting, tool: "bash", answer: .failed), .preview(.waiting), .preview(.finished), .preview(.failed),
+            ].enumerated()), id: \.offset) { _, payload in
+                ChatActivityLockScreenView(payload: payload).background(Theme.base, in: .rect(cornerRadius: 24))
+            }
+        }
         .padding()
-        .background(Theme.canvas)
+    }
+    .background(Theme.canvas)
 }
 #endif

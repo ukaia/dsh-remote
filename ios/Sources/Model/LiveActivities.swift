@@ -4,8 +4,9 @@ import Foundation
 
 @MainActor
 enum ChatActivityRequestResolver {
-    static func isWaiting(on chatID: String, requests: [PendingRequest], chats: [String: ChatSummary]) -> Bool {
-        requests.contains { request in
+    /// The oldest request of the chat or its helpers, which is also the one the plug-in shows.
+    static func request(on chatID: String, requests: [PendingRequest], chats: [String: ChatSummary]) -> PendingRequest? {
+        requests.first { request in
             var id: String? = request.chatID
             var visited = Set<String>()
             while let current = id, visited.insert(current).inserted {
@@ -67,12 +68,16 @@ final class LiveActivities {
     private var turns: [String: Int] = [:]
     /// Activities whose end was asked for but which ActivityKit may still report as active.
     private var ending: Set<String> = []
+    /// Answers given on a tile, by request, so a refresh in between does not bring the buttons back.
+    private var answers: [String: ChatActivityAnswer] = [:]
 
     func setActive(_ active: Bool, sessions: [MacSession]) {
         isActive = active
         guard active else { return }
         // Re-register an unchanged token to replay current state and recover from a relay address change.
         registeredTokens.removeAll()
+        // In the app the request can be seen and answered again.
+        answers = answers.filter { $0.value == .sending }
         // Also clears what an older version left behind: several tiles, or ones that cannot be read.
         endAll(except: ChatActivityLifecycle.tileToKeep(Activity<ChatActivityAttributes>.activities.map {
             .init(id: $0.id, isLive: acceptsUpdates($0),
@@ -132,6 +137,32 @@ final class LiveActivities {
         for activity in Activity<ChatActivityAttributes>.activities where activity.id != kept {
             if acceptsUpdates(activity) { ending.insert(activity.id) }
             enqueue(activity) { await activity.end(nil, dismissalPolicy: .immediate) }
+        }
+    }
+
+    /// Claims a request for one answer. A second tap, or the other button, does nothing.
+    func beginAnswer(_ approval: String, on host: String) async -> Bool {
+        guard answers[approval] == nil else { return false }
+        await show(.sending, for: approval, on: host)
+        return true
+    }
+
+    func finishAnswer(_ approval: String, on host: String, sent: Bool) async {
+        await show(sent ? nil : .failed, for: approval, on: host)
+    }
+
+    /// Returns once the tile has changed, since the app can be suspended right after a button's work.
+    private func show(_ answer: ChatActivityAnswer?, for approval: String, on host: String) async {
+        answers[approval] = answer
+        for activity in Activity<ChatActivityAttributes>.activities where activity.attributes.host == host && acceptsUpdates(activity) {
+            enqueue(activity) {
+                // Read here: an earlier update may have moved the tile on to another request.
+                guard let key = activity.attributes.key,
+                      let payload = ChatActivityPayload.open(activity.content.state, attributes: activity.attributes),
+                      let next = payload.answering(approval, with: answer), let state = next.sealed(with: key) else { return }
+                await activity.update(ActivityContent(state: state, staleDate: nil, relevanceScore: self.relevance(of: next.status)))
+            }
+            await operations[activity.id]?.value
         }
     }
 
@@ -200,7 +231,8 @@ final class LiveActivities {
         }
         let next = ChatActivityPayload(
             title: chat.displayTitle, status: chat.hasFailed ? .failed : .finished,
-            startedAt: old.startedAt, chat: chat.id, host: session.id
+            startedAt: old.startedAt, chat: chat.id, host: session.id,
+            seconds: max(0, Int(Date.now.timeIntervalSince1970) - old.startedAt)
         )
         guard let state = next.sealed(with: key) else { return }
         ending.insert(activity.id)
@@ -214,11 +246,17 @@ final class LiveActivities {
     }
 
     private func payload(for chat: ChatSummary, in session: MacSession, startedAt: Int) -> ChatActivityPayload {
-        let waiting = chat.isAskingQuestion || ChatActivityRequestResolver.isWaiting(on: chat.id, requests: session.requests, chats: session.chats)
-        return ChatActivityPayload(
-            title: chat.displayTitle, status: waiting ? .waiting : .working,
+        let request = ChatActivityRequestResolver.request(on: chat.id, requests: session.requests, chats: session.chats)
+        var payload = ChatActivityPayload(
+            title: chat.displayTitle, status: chat.isAskingQuestion || request != nil ? .waiting : .working,
             startedAt: startedAt, chat: chat.id, host: session.id
         )
+        if let request, case .approval(let tool, _) = request.kind {
+            payload.tool = tool
+            payload.approval = request.notificationID
+            payload.answer = request.notificationID.flatMap { answers[$0] }
+        }
+        return payload
     }
 
     private func relevance(of status: ChatActivityStatus) -> Double {
