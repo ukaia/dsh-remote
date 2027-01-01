@@ -92,8 +92,11 @@ Work from the root of your own worktree (see "One worktree per session" in `AGEN
 
 Start with a preview: it needs no simulator session and no paired computer. `ios/Sources/Views/Shared/ScreenPreviews.swift` has the main screens with sample data.
 
-- Call `mcp__xcode__RenderPreview` with `DSHRemote/Sources/Views/Shared/ScreenPreviews.swift` and the preview's position in the file, counted from 0. Read the image with `read_image`.
-- For a screen or state that is missing, add a `#Preview` there. Sample data stays inside `#if DEBUG`.
+- Call `mcp__xcode__RenderPreview` with `DSHRemote/Sources/Views/Shared/ScreenPreviews.swift` and the preview's position in the file, counted from 0. Render one at a time, and check that `displayName` in the reply is the preview you wanted.
+- Name the device in `preferredRenderDestination`, using an `identifier` from the reply's `renderDestinations`. Otherwise it uses whatever device the project was last set to. The first render on a device can time out; try again once.
+- **A Duo preview does not draw the side rail, the status bar, or their safe area.** It shows a bottom bar instead, and the camera covers the corner button. The real app shows the rail. Never change the layout because of this; check bars and the rail on the simulator only.
+- Read the image with `read_image`. Its filename has a special space before AM or PM, so copy it to a plain name first: `cp "$(ls -t <folder>/*.png | head -1)" /tmp/preview.png`.
+- For a screen or state that is missing, add a `#Preview` there. Put its body on separate lines: with one-line previews, Xcode rendered the one before. Sample data stays inside `#if DEBUG`.
 - Previews are not connected. They do not prove networking, notifications, or a real Live Activity.
 
 Use the simulator for taps, navigation, keyboard, and folding. Use only **DSH Remote Duo** (`iPhone Duo` is shared with another project).
