@@ -71,6 +71,7 @@ private struct FolderLevel: View {
     @State private var isNaming = false
     @State private var name = ""
     @State private var runner = ActionRunner()
+    @State private var rail: CGFloat = 0
 
     private struct Folder: Identifiable, Hashable { var id: String; var name: String }
     private struct Listing { var path: String; var name: String; var folders: [Folder] }
@@ -87,7 +88,6 @@ private struct FolderLevel: View {
                     .buttonStyle(.dshProminent).controlSize(.large).padding()
             }
             .navigationTitle(listing.name)
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("New Folder", systemImage: "folder.badge.plus") { name = ""; isNaming = true } } }
             .alert("New Folder", isPresented: $isNaming) {
                 TextField("Name", text: $name)
                 Button("Cancel", role: .cancel) {}
@@ -101,6 +101,12 @@ private struct FolderLevel: View {
             }
         }
         .navigationBarTitleDisplayMode(.inline)
+        .railAction("New Folder", systemImage: "folder.badge.plus", rail: $rail) { name = ""; isNaming = true }
+        .toolbar {
+            if rail == 0 {
+                ToolbarItem(placement: .topBarTrailing) { Button("New Folder", systemImage: "folder.badge.plus") { name = ""; isNaming = true } }
+            }
+        }
         .errorAlert(runner)
     }
 

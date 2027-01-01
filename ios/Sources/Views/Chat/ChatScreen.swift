@@ -5,6 +5,7 @@ struct ChatScreen: View {
     @Environment(MacSession.self) private var session
     @State private var runner = ActionRunner()
     @State private var height: CGFloat = 600
+    @State private var rail: CGFloat = 0
     @Environment(\.isSplit) private var isSplit
     @Environment(Router.self) private var router
 
@@ -26,7 +27,12 @@ struct ChatScreen: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .principal) { ChatTitle(title: title, project: project, isHidden: isSplit || router.isHome) }
-                ChatToolbar(chat: chat, runner: runner, isInProject: project != nil)
+                if rail == 0 { ChatToolbar(chat: chat, runner: runner, isInProject: project != nil) }
+            }
+            // In the side strip the chat's buttons are drawn with the chat, so the round
+            // activity button is beside it from the start instead of joining late.
+            .railStack(rail: $rail, count: railButtonCount) {
+                ChatRailButtons(chat: chat, runner: runner, isInProject: project != nil)
             }
             .listButton(isShown: router.isHome)
             .inspector(isPresented: showsActivity(beside: true)) {
@@ -49,6 +55,9 @@ struct ChatScreen: View {
     }
 
     private var title: String { chat.summary?.displayTitle ?? String(localized: "New chat") }
+    /// How many round buttons the chat puts in the side strip: activity and More in a
+    /// project, otherwise usage (once it has a chat), Macs and More.
+    private var railButtonCount: Int { project != nil ? 2 : (chat.chatID == nil ? 2 : 3) }
     private var project: Project? {
         if let id = chat.chatID, let project = session.project(containing: id) { return project }
         return session.projects.first { $0.id == chat.projectID }
@@ -135,7 +144,11 @@ struct TranscriptView: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 22) {
+                // Measured, not lazy: a lazy stack guesses the height of rows it has not
+                // drawn yet, and for a long chat with tall answers those guesses were far too
+                // large. Opening at the bottom then landed in the guessed empty space below
+                // the real rows, and the whole chat looked blank until it was scrolled.
+                VStack(alignment: .leading, spacing: 22) {
                     if chat.hasMore { EarlierButton(chat: chat, isFollowing: $isFollowing) }
                     let ends = turnEnds
                     ForEach(chat.items) { item in ChatItemView(item: item, chat: chat, runner: runner, endsTurn: ends.contains(item.id)) }
@@ -317,6 +330,8 @@ private struct WorkingIndicator: View {
     }
 }
 
+/// The chat's toolbar buttons where there is no side strip. `ChatRailButtons` mirrors
+/// these for the strip of a closed iPhone Duo.
 private struct ChatToolbar: ToolbarContent {
     let chat: ChatModel
     let runner: ActionRunner
@@ -357,6 +372,111 @@ private struct ChatToolbar: ToolbarContent {
                 Button("Rename") { if let id = chat.chatID { runner.run { try await session.rename(id, to: title) } } }.disabled(title.isEmpty)
             }
         }
+    }
+
+    @ViewBuilder private func actions(_ id: String) -> some View {
+        let isPinned = session.pinnedIDs.contains(id)
+        let isSubagent = chat.summary?.isSubagent == true
+        Section(chat.summary?.displayTitle ?? "") {
+            Button("New Chat", systemImage: "square.and.pencil") { router.open(.new(in: session.project(containing: id)?.id)) }
+        }
+        if !isSubagent {
+            Section {
+                Button(isPinned ? "Unpin" : "Pin", systemImage: isPinned ? "pin.slash" : "pin") { runner.run { try await session.setPinned(!isPinned, chatID: id) } }
+            }
+        }
+        if let parent = chat.summary?.parentID { Button("Main Chat", systemImage: "arrow.turn.up.left") { router.open(.chat(parent)) } }
+        Section {
+            Button("Outline", systemImage: "list.bullet") { sheet = .outline }
+            Button("Goal and Details", systemImage: "target") { sheet = .details }
+            Button("Files", systemImage: "folder") { sheet = .files }
+            Button("Terminal", systemImage: "terminal") { sheet = .terminal }
+            if isInProject {
+                Button("Usage", systemImage: "gauge.with.dots.needle.33percent") { sheet = .usage }
+                Button("Macs", systemImage: "desktopcomputer") { sheet = .macs }
+            } else {
+                Button("Background Work", systemImage: "checklist") { router.isShowingActivity = true }
+            }
+        }
+        if !isSubagent {
+            Section {
+                Button("Rename", systemImage: "pencil") { title = chat.summary?.title ?? ""; isRenaming = true }
+                Button("Duplicate", systemImage: "arrow.triangle.branch") { runner.run { router.open(.chat(try await session.fork(id))) } }
+                Button("Compact History", systemImage: "arrow.down.right.and.arrow.up.left") { runner.run { try await chat.run(command: "/compact") } }
+            }
+            Section {
+                Button("Archive", systemImage: "archivebox", role: .destructive) { runner.run { try await session.archive(id); router.place = nil } }
+            }
+        }
+    }
+
+    /// Something works for this chat, or in another chat of its project.
+    private var hasActivity: Bool {
+        guard let id = chat.chatID else { return false }
+        if session.subagents(of: id).contains(where: \.isRunning) { return true }
+        guard let project = session.project(containing: id) else { return false }
+        return session.chatsByProject[project.id]?.contains { $0.id != id && $0.isRunning } ?? false
+    }
+}
+
+/// The chat's round buttons when they sit in the side strip of a closed iPhone Duo.
+/// They are drawn with the chat so they arrive with it, not a moment later.
+private struct ChatRailButtons: View {
+    let chat: ChatModel
+    let runner: ActionRunner
+    let isInProject: Bool
+    @Environment(MacSession.self) private var session
+    @Environment(Router.self) private var router
+    @State private var sheet: ChatSheet?
+    @State private var isShowingUsage = false
+    @State private var isRenaming = false
+    @State private var title = ""
+
+    var body: some View {
+        Group {
+            if isInProject {
+                RailGlassButton(
+                    title: "Project Activity", value: hasActivity ? Text("Working") : nil,
+                    action: { router.isShowingActivity.toggle() },
+                    icon: { ToolbarImage.activity(isWorking: hasActivity) }
+                )
+            } else {
+                if chat.chatID != nil {
+                    RailGlassButton(
+                        title: "Usage", value: chat.summary?.contextUse.map { Text("\($0, format: .percent.precision(.fractionLength(0))) of context used") },
+                        action: { isShowingUsage = true },
+                        icon: { ToolbarImage.usage(chat.summary?.contextUse) }
+                    )
+                    .popover(isPresented: $isShowingUsage) { UsageView(chat: chat) }
+                }
+                RailGlassButton(
+                    title: "Macs",
+                    action: { sheet = .macs },
+                    icon: { Image(systemName: session.isOnline ? "desktopcomputer" : "desktopcomputer.trianglebadge.exclamationmark") }
+                )
+            }
+            railMore
+        }
+        .sheet(item: $sheet) { sheet in ChatSheetView(sheet: sheet, chat: chat) }
+        .alert("Rename Chat", isPresented: $isRenaming) {
+            TextField("Title", text: $title)
+            Button("Cancel", role: .cancel) {}
+            Button("Rename") { if let id = chat.chatID { runner.run { try await session.rename(id, to: title) } } }.disabled(title.isEmpty)
+        }
+    }
+
+    private var railMore: some View {
+        Menu {
+            if let id = chat.chatID { actions(id) } else {
+                Picker("Agent", selection: Binding { chat.draftPreset ?? session.defaultPreset ?? "" } set: { chat.draftPreset = $0 }) {
+                    ForEach(session.agentPresets) { Text($0.name).tag($0.id) }
+                }
+            }
+        } label: {
+            Label("More", systemImage: "ellipsis").labelStyle(.iconOnly).frame(width: 38, height: 38).contentShape(.circle)
+        }
+        .buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.small)
+        .accessibilityLabel(Text("More"))
     }
 
     @ViewBuilder private func actions(_ id: String) -> some View {

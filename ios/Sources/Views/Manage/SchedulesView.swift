@@ -42,6 +42,7 @@ struct SchedulesView: View {
     @State private var runner = ActionRunner()
     @State private var revision = 0
     @State private var isAdding = false
+    @State private var rail: CGFloat = 0
 
     private struct Key: Equatable { var revision: Int; var connection: ObjectIdentifier? }
 
@@ -72,7 +73,15 @@ struct SchedulesView: View {
             .overlay { if schedules.isEmpty { ContentUnavailableView("No schedules", systemImage: SettingsPage.schedules.symbol, description: Text("Have DSH do something at a set time.")) } }
             .refreshable { revision += 1 }
         }
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("New Schedule", systemImage: "plus") { isAdding = true }.disabled(!session.isOnline) } }
+        // In the side strip the round button is part of this page, so it is there from the
+        // start. A toolbar item is only added after the page appears there and looked like
+        // it jumped in.
+        .railAction("New Schedule", systemImage: "plus", isDisabled: !session.isOnline, rail: $rail) { isAdding = true }
+        .toolbar {
+            if rail == 0 {
+                ToolbarItem(placement: .topBarTrailing) { Button("New Schedule", systemImage: "plus") { isAdding = true }.disabled(!session.isOnline) }
+            }
+        }
         .sheet(isPresented: $isAdding) { NewScheduleView { revision += 1 } }
         .errorAlert(runner)
     }
