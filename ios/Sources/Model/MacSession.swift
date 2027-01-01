@@ -13,6 +13,23 @@ struct Project: Identifiable, Hashable, Sendable {
     var title: String
     var path: String
     var chatIDs: [String]
+
+    /// One dragged row, the way DSH wants it: which project moves, and the one it goes before.
+    /// Nil `before` is the end. Nothing for a drop that leaves the order as it was.
+    struct Move: Equatable {
+        var id: String
+        var before: String?
+        /// The order to go back to if the computer does not take the move.
+        var previous: [String]
+
+        init?(in order: [String], from offsets: IndexSet, to destination: Int) {
+            guard offsets.count == 1, let source = offsets.first, order.indices.contains(source),
+                  destination != source, destination != source + 1 else { return nil }
+            id = order[source]
+            before = order.indices.contains(destination) ? order[destination] : nil
+            previous = order
+        }
+    }
 }
 
 /// Something DSH is waiting for the person to decide.
@@ -447,13 +464,17 @@ final class MacSession: Identifiable {
             if let index = projects.firstIndex(where: { $0.id == project.id }) { projects[index] = project } else { projects.insert(project, at: 0) }
         case "remove": projects.removeAll { $0.id == frame.workspaceId.string }
         case "order":
-            let order = Dictionary(frame.workspaceIds.array.compactMap(\.string).enumerated().map { ($1, $0) }) { first, _ in first }
-            projects.sort { order[$0.id, default: .max] < order[$1.id, default: .max] }
+            sortProjects(as: frame.workspaceIds.array.compactMap(\.string))
         case "archived": archivedIDs = Set(frame.archivedSessionIds.array.compactMap(\.string))
         case "pinned": pinnedIDs = frame.pinnedSessionIds.array.compactMap(\.string)
         default: return
         }
         arrange()
+    }
+
+    private func sortProjects(as ids: [String]) {
+        let order = Dictionary(ids.enumerated().map { ($1, $0) }) { first, _ in first }
+        projects.sort { order[$0.id, default: .max] < order[$1.id, default: .max] }
     }
 
     private func project(_ view: JSON) -> Project? {
@@ -667,6 +688,23 @@ final class MacSession: Identifiable {
 
     func removeProject(_ id: String) async throws {
         try await call("workspace/delete", ["request": ["workspaceId": JSON(id)]])
+    }
+
+    /// Shows a dropped row in its new place at once; `save` tells the computer.
+    func moveProject(from offsets: IndexSet, to destination: Int) -> Project.Move? {
+        guard let move = Project.Move(in: projects.map(\.id), from: offsets, to: destination) else { return nil }
+        projects.move(fromOffsets: offsets, toOffset: destination)
+        return move
+    }
+
+    /// Saves the order on the computer, where DSH shows it too.
+    func save(_ move: Project.Move) async throws {
+        do {
+            try await call("workspace/insertBefore", ["request": JSON(compact: ["workspaceId": JSON(move.id), "beforeWorkspaceId": move.before.map { JSON($0) }])])
+        } catch {
+            sortProjects(as: move.previous)
+            throw error
+        }
     }
 
     /// `~/Developer/App` instead of the whole path.

@@ -37,6 +37,7 @@ private struct ChatList: View {
     @State private var runner = ActionRunner()
     @State private var isShowingArchive = false
     @State private var isShowingMacs = false
+    @State private var isAddingProject = false
     @Environment(\.hasVerticalBar) private var hasVerticalBar
     @Environment(Router.self) private var router
 
@@ -76,21 +77,29 @@ private struct ChatList: View {
         }
         .sheet(isPresented: $isShowingMacs) { MacsSheet() }
         .sheet(isPresented: $isShowingArchive) { ArchivedChatsView() }
+        .sheet(isPresented: $isAddingProject) {
+            FolderPicker { path in runner.run { router.sidePath = [.project(try await session.addProject(path: path))] } }
+        }
         .errorAlert(runner)
     }
 
-    /// In the order DSH keeps them. A project opens on its chats and files.
+    /// The projects that fit above the chats. Any more are on a page of their own.
+    private static let projectLimit = 6
+
+    /// In the order DSH keeps them, which dragging a row changes. A project opens on its chats and files.
     /// These set the path themselves: in a list with a selection, a link pushes its page twice.
     private var projects: some View {
         Section(isExpanded: Binding { !areProjectsCollapsed } set: { areProjectsCollapsed = !$0 }) {
-            ForEach(session.projects.prefix(6)) { project in
+            ForEach(session.projects.prefix(Self.projectLimit)) { project in
                 Button { router.sidePath = [.project(project.id)] } label: { ProjectRow(project: project).contentShape(.rect) }
                     .buttonStyle(.plain).sidebarRow()
             }
-            Button { router.sidePath = [.projects] } label: {
-                Text(session.projects.isEmpty ? "Add a Project" : "All Projects").font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
+            .movesProjects(in: session, runner: runner, isEnabled: session.isOnline)
+            if session.projects.count > Self.projectLimit {
+                FooterRow(title: "Show All Projects") { router.sidePath = [.projects] }
+            } else {
+                FooterRow(title: "New Project") { isAddingProject = true }.disabled(!session.isOnline)
             }
-            .buttonStyle(.plain).sidebarRow()
         } header: { Text("Projects").sidebarHeader() }
     }
 
@@ -135,6 +144,16 @@ private struct ChatsHeader: View {
                     .frame(minWidth: 44, minHeight: 44, alignment: .trailing).contentShape(.rect)
             }
         }
+    }
+}
+
+@MainActor private extension DynamicViewContent {
+    /// Hold a project and drag it. The rows must start with the first project.
+    func movesProjects(in session: MacSession, runner: ActionRunner, isEnabled: Bool) -> some DynamicViewContent {
+        onMove(perform: isEnabled ? { offsets, destination in
+            guard let move = session.moveProject(from: offsets, to: destination) else { return }
+            runner.run { try await session.save(move) }
+        } : nil)
     }
 }
 
@@ -253,6 +272,19 @@ private struct WaitingSection: View {
     }
 }
 
+/// The quiet last row of a section, for what comes after its rows.
+private struct FooterRow: View {
+    let title: LocalizedStringKey
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title).font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
+        }
+        .buttonStyle(.plain).sidebarRow()
+    }
+}
+
 /// The first chats of a group, and a way to the rest.
 private struct ChatRows: View {
     let chats: [ChatSummary]
@@ -266,10 +298,7 @@ private struct ChatRows: View {
             ChatRow(chat: chat, runner: runner, isSelected: selection == .chat(id: chat.id))
         }
         if chats.count > limit + extra {
-            Button { extra += 30 } label: {
-                Text("Show More").font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
-            }
-            .buttonStyle(.plain).sidebarRow()
+            FooterRow(title: "Show More") { extra += 30 }
         }
     }
 }
@@ -487,6 +516,8 @@ private struct ProjectsColumn: View {
                 }
                 .sidebarRow()
             }
+            // A search leaves rows out, so a place in it says nothing about the whole order.
+            .movesProjects(in: session, runner: runner, isEnabled: session.isOnline && query.isEmpty)
         }
         .overlay {
             if session.projects.isEmpty, session.isOnline {

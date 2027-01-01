@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import DSHRemote
 
@@ -219,6 +220,38 @@ Done.
         ]]]
         let fields = try #require(SettingsGroup(item)).fields
         #expect(fields.filter { $0.readOnlyReason != nil }.map(\.id).sorted() == ["key", "list"])
+    }
+}
+
+@Suite("Project order") struct ProjectOrderTests {
+    private let order = ["a", "b", "c", "d"]
+
+    /// Applies a move the way DSH does: take the project out, and put it before the other.
+    private func applied(_ move: Project.Move) throws -> [String] {
+        var ids = order.filter { $0 != move.id }
+        try ids.insert(move.id, at: move.before.map { try #require(ids.firstIndex(of: $0)) } ?? ids.endIndex)
+        return ids
+    }
+
+    @Test func dshEndsUpWithTheOrderOnScreen() throws {
+        for source in order.indices {
+            for destination in 0...order.count {
+                var shown = order
+                shown.move(fromOffsets: [source], toOffset: destination)
+                let move = Project.Move(in: order, from: [source], to: destination)
+                if shown == order { #expect(move == nil) } else { #expect(try applied(#require(move)) == shown) }
+            }
+        }
+    }
+
+    @Test func theLastPlaceIsBeforeNothing() throws {
+        let move = try #require(Project.Move(in: order, from: [0], to: 4))
+        #expect(move.id == "a" && move.before == nil)
+    }
+
+    /// The list on the first page shows only some projects: dropping below them stays above the rest.
+    @Test func theEndOfAShortListIsBeforeTheNextProject() {
+        #expect(Project.Move(in: order, from: [0], to: 2)?.before == "c")
     }
 }
 
