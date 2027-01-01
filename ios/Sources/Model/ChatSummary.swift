@@ -63,12 +63,27 @@ final class ChatSummary: Identifiable {
     private(set) var contextUse: Double?
     private(set) var contextTokens: Int?
     private(set) var contextWindow: Int?
+    /// Provider-reported usage for this chat, split into disjoint buckets.
+    /// `inputTokens` is DSH's uncached input, so the four buckets add up to `tokensUsed`.
+    private(set) var inputTokens = 0
+    private(set) var outputTokens = 0
+    private(set) var cacheReadTokens = 0
+    private(set) var cacheWriteTokens = 0
+    /// The sum of the four buckets. Zero when the provider has not reported usage.
     private(set) var tokensUsed = 0
+    /// DSH sends `tokenUsage` with zero buckets even before a provider reports a
+    /// sample. A context-pressure reading is only present once it has, so it is
+    /// the second sign that the zeros are real rather than "not reported yet".
+    private(set) var hasProviderUsageSample = false
     fileprivate(set) var completedTurn = 0
     private(set) var isUnread = false
     private(set) var hasFailed = false
 
     init(id: String) { self.id = id }
+
+    /// Whether this chat has provider-reported token usage to show. The empty
+    /// `tokenUsage` projection DSH sends for a chat with no sample is not usage.
+    var hasTokenUsage: Bool { tokensUsed > 0 || hasProviderUsageSample }
 
     /// What its main chat calls a subagent. DSH gives subagents no title of their own.
     var agentName: String?
@@ -110,13 +125,26 @@ final class ChatSummary: Identifiable {
             set(\.goal, goal.objective.string.map { Goal(objective: $0, phase: goal.phase.string ?? "active", blockedReason: goal.blockedReason.message.string) })
         case "plan": set(\.isPlanning, value.active.bool ?? false)
         case "tokenUsage":
-            set(\.tokensUsed, ["uncachedInputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens"].reduce(0) { $0 + (value[$1].int ?? 0) })
+            let input = value.uncachedInputTokens.int ?? 0
+            let output = value.outputTokens.int ?? 0
+            let cacheRead = value.cacheReadTokens.int ?? 0
+            let cacheWrite = value.cacheWriteTokens.int ?? 0
+            set(\.inputTokens, input)
+            set(\.outputTokens, output)
+            set(\.cacheReadTokens, cacheRead)
+            set(\.cacheWriteTokens, cacheWrite)
+            set(\.tokensUsed, input + output + cacheRead + cacheWrite)
         case "contextPressure":
-            let used = value.projectedTokens.int ?? value.pressureTokens.int
+            let pressure = value.pressureTokens.int
+            let projected = value.projectedTokens.int
+            let used = projected ?? pressure
             let window = value.contextWindow.int.flatMap { $0 > 0 ? $0 : nil }
             set(\.contextTokens, used)
             set(\.contextWindow, window)
             set(\.contextUse, used.flatMap { used in window.map { min(1, Double(used) / Double($0)) } })
+            // Both readings are absent until a provider reports usage; a window
+            // can be known from the model list before any request is made.
+            set(\.hasProviderUsageSample, pressure != nil || projected != nil)
         default: break
         }
     }

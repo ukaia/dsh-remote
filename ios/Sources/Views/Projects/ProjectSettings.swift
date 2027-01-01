@@ -181,11 +181,25 @@ private struct ProjectUsage: View {
 
     var body: some View {
         let chats = session.chatsByProject[project.id] ?? []
+        let reported = chats.filter(\.hasTokenUsage)
         Section {
             LabeledContent("Chats") { Text(chats.count, format: .number) }
             LabeledContent("Working now") { Text(chats.count(where: \.isRunning), format: .number) }
-            LabeledContent("Tokens") { Text(chats.reduce(0) { $0 + $1.tokensUsed }, format: .number.notation(.compactName)) }
+            LabeledContent("Tokens") {
+                if reported.isEmpty {
+                    Text("Not reported yet").foregroundStyle(.secondary)
+                } else {
+                    Text(reported.reduce(0) { $0 + $1.tokensUsed }, format: .number.notation(.compactName))
+                }
+            }
             if let latest = chats.first { LabeledContent("Last active") { Text(latest.updatedAt, format: .relative(presentation: .named)) } }
-        } footer: { Text("Counted from the chats in this project that are not archived.") }
+        } footer: {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Counted from the chats in this project that are not archived.")
+                if !reported.isEmpty, reported.count < chats.count {
+                    Text("Chats that haven't reported token usage yet aren't counted.")
+                }
+            }
+        }
     }
 }

@@ -15,6 +15,11 @@ export interface RemoteFailure {
 
 type RpcResult = { ok: true; value?: unknown } | { ok: false; error: RemoteFailure }
 
+/** The part of DSH's credential seam needed to resolve one API-key reference. */
+export interface HostCredentialService {
+  resolve(ref: string): Promise<{ value: string; source?: string } | undefined>
+}
+
 export interface HostContext {
   readonly connection: {
     createPeer(options: { principal: { kind: 'owner' }; interactions?: 'answer' | 'none' }): PeerScope
@@ -28,6 +33,8 @@ export interface HostContext {
       failure(error: unknown): RemoteFailure
     }
   }
+  /** Present on builds that mount the credentials service as a context property. */
+  readonly credentials?: HostCredentialService
   get?(name: string): unknown
   on?(name: string, listener: (...args: never[]) => unknown, options?: { prepend?: boolean }): unknown
   readonly logger?: { info(...args: unknown[]): void; warn(...args: unknown[]): void }
@@ -56,6 +63,11 @@ export interface HostGateway {
   call(endpoint: string, args: object, peer: PeerScope, signal: AbortSignal): Promise<unknown>
   stream(endpoint: string, args: object, uplink: AsyncIterable<unknown>, peer: PeerScope, signal: AbortSignal): Promise<AsyncIterable<unknown>>
   failure(error: unknown): RemoteFailure
+  /**
+   * The credentials service in effect right now, looked up per operation so a
+   * reloaded or late-mounted service is honoured. Absent when the build has none.
+   */
+  credentials?(): HostCredentialService | undefined
 }
 
 /**
@@ -95,6 +107,16 @@ export function createGateway(ctx: HostContext): HostGateway {
       ctx.typertGateway.wireStream.open(endpoint, { args }, uplink, peer, signal),
     changes: () => ctx.get?.('workspaceChanges') as WorkspaceChanges | undefined,
     failure: error => ctx.typertGateway.wireStream.failure(error),
+    credentials: () => {
+      try {
+        const service = (ctx.get?.('credentials') ?? ctx.credentials) as Partial<HostCredentialService> | undefined
+        return service !== undefined && typeof service.resolve === 'function'
+          ? service as HostCredentialService
+          : undefined
+      } catch {
+        return undefined
+      }
+    },
   }
 }
 

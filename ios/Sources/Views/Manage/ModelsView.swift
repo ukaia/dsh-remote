@@ -59,6 +59,13 @@ struct ModelsView: View {
                                 } label: { Text(provider.name).foregroundStyle(Theme.label) }
                             }
                             .disabled(provider.reference == nil || !provider.isWritable)
+                            NavigationLink {
+                                ProviderAccountView(provider: provider.id, name: provider.name)
+                            } label: {
+                                Label("Account & usage", systemImage: "creditcard")
+                                    .font(.subheadline).foregroundStyle(Theme.secondaryLabel)
+                            }
+                            .accessibilityLabel("Account and usage for \(provider.name)")
                         }
                     } header: { Text("Providers") } footer: { Text("Keys are sent encrypted and stored by DSH on your Mac. This app never keeps or shows them.") }
                 }

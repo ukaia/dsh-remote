@@ -70,6 +70,7 @@ streams, and adds:
 | `bridge/createDirectory {path,name}` | Make a folder |
 | `bridge/diff {session,seq,index}` | One changed file, as diff hunks |
 | `bridge/dshVersion` | `{installed, latest, newer, installedTested, latestTested}` |
+| `bridge/providerAccount {provider,range?,refresh?}` | Sanitized provider balance and usage history. `range` is `24h`, `7d` (default) or `30d`. Only a supported adapter (Ollama Cloud or DeepSeek) is queried; unknown and local-only routes answer `unsupported`. No credential or raw provider response is returned. |
 | `bridge/approve {id}`, `bridge/deny {id}` | Answer a device that is waiting to be let in |
 | `bridge/push {relay,address,key,events,muted}` | Where this phone's alerts go, and project folders to keep quiet; `{}` turns them off |
 | `bridge/instructions {path}`, `bridge/saveInstructions {path,text}` | A project folder's `AGENTS.md` (or `CLAUDE.md`) |

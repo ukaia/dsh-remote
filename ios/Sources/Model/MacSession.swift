@@ -568,4 +568,14 @@ final class MacSession: Identifiable {
     func modelName(_ choice: ModelChoice) -> String {
         modelGroups.first { $0.id == choice.provider }?.models.first { $0.id == choice.model }?.name ?? choice.model
     }
+
+    /// A provider's display name for account rows, falling back to its id when
+    /// DSH's model list does not name it.
+    func providerName(_ id: String) -> String {
+        if let name = modelGroups.first(where: { $0.id == id })?.name { return name }
+        switch id {
+        case "deepseek", "deepseek-official", "deepseek-account": return "DeepSeek"
+        default: return id
+        }
+    }
 }

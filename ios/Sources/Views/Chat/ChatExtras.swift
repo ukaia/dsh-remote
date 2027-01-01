@@ -41,7 +41,13 @@ struct ChatDetailsView: View {
                     if let use = summary.contextUse {
                         LabeledContent("Context used") { Text(use, format: .percent.precision(.fractionLength(0))) }
                     }
-                    LabeledContent("Tokens") { Text(summary.tokensUsed, format: .number.notation(.compactName)) }
+                    LabeledContent("Tokens") {
+                        if summary.hasTokenUsage {
+                            Text(summary.tokensUsed, format: .number.notation(.compactName))
+                        } else {
+                            Text("Not reported yet").foregroundStyle(.secondary)
+                        }
+                    }
                     Toggle("Plan mode", isOn: Binding { summary.isPlanning } set: { on in runner.run { try await chat.run(command: on ? "/plan" : "/plan off") } })
                 }
             }

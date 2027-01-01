@@ -55,12 +55,30 @@ struct UsageView: View {
                             }
                         }
                     }
-                    Section("This chat") {
-                        LabeledContent("Tokens") { Text(summary.tokensUsed, format: .number.notation(.compactName)) }
+                    Section {
+                        if summary.hasTokenUsage {
+                            LabeledContent("Total tokens") { Text(summary.tokensUsed, format: .number.notation(.compactName)) }
+                            LabeledContent("Input") { Text(summary.inputTokens, format: .number.notation(.compactName)) }
+                            LabeledContent("Output") { Text(summary.outputTokens, format: .number.notation(.compactName)) }
+                            LabeledContent("Cache read") { Text(summary.cacheReadTokens, format: .number.notation(.compactName)) }
+                            LabeledContent("Cache write") { Text(summary.cacheWriteTokens, format: .number.notation(.compactName)) }
+                        } else {
+                            LabeledContent("Tokens") { Text("Not reported yet").foregroundStyle(.secondary) }
+                        }
                         if let model = chat.model { LabeledContent("Model", value: session.modelName(model)) }
+                    } header: {
+                        Text("This chat")
+                    } footer: {
+                        if !summary.hasTokenUsage {
+                            Text("Token usage appears once this provider reports it to DSH.")
+                        }
                     }
                 }
-                AccountSection(isSummary: true)
+                if let model = chat.model {
+                    ProviderAccountSection(provider: model.provider, name: session.providerName(model.provider))
+                }
+                // DeepSeek chats already have its balance in ProviderAccountSection.
+                if chat.model?.provider.contains("deepseek") != true { AccountSection(isSummary: true) }
             }
             .scrollContentBackground(.hidden).background(Theme.sidebar, ignoresSafeAreaEdges: .all)
             .navigationTitle("Usage").navigationBarTitleDisplayMode(.inline)

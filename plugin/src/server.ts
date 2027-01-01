@@ -10,6 +10,7 @@ import { WebSocketServer, type WebSocket } from 'ws'
 import { createDirectory, listDirectories, readInstructions, saveInstructions } from './directories.ts'
 import { createVersionCheck } from './dsh.ts'
 import { HostError, type HostGateway } from './host.ts'
+import { ProviderAccounts } from './provider-account.ts'
 import { chatOf, deliver, pushTarget, type Alert } from './push.ts'
 import { PhoneSession, sameSecret, type AskingDevice } from './session.ts'
 import type { BridgeStore } from './store.ts'
@@ -29,6 +30,8 @@ export interface BridgeOptions {
   readonly host: string
   readonly version: string
   readonly log: (message: string) => void
+  /** Account lookups; tests may inject one with a scripted network. */
+  readonly accounts?: ProviderAccounts
 }
 
 interface Invitation {
@@ -62,12 +65,14 @@ export class BridgeServer {
   private closed = false
   private readonly dshVersion = createVersionCheck()
   private readonly waiting = new Map<string, Waiting>()
+  private readonly accounts: ProviderAccounts
 
   constructor(
     private readonly store: BridgeStore,
     private readonly gateway: HostGateway,
     private readonly options: BridgeOptions,
   ) {
+    this.accounts = options.accounts ?? new ProviderAccounts({ gateway })
     const { key, cert } = store.identity
     this.server = createServer({ key, cert, minVersion: 'TLSv1.3' }, (_request, response) => {
       response.writeHead(404).end()
@@ -305,6 +310,7 @@ export class BridgeServer {
       case 'bridge/instructions': return readInstructions(args.path)
       case 'bridge/saveInstructions': return saveInstructions(args.path, args.text)
       case 'bridge/dshVersion': return this.dshVersion()
+      case 'bridge/providerAccount': return this.accounts.get(args)
       case 'bridge/push': {
         this.store.setPush(deviceId, pushTarget(args))
         return { on: this.store.get(deviceId)?.push !== undefined }
