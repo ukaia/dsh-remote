@@ -58,14 +58,7 @@ struct Sidebar: View {
         .scrollDismissesKeyboard(.immediately)
         .scrollEdgeEffectStyle(.soft, for: .all)
         .safeAreaBar(edge: .bottom) {
-            if sideRail == 0 || isSearchOpen { SidebarBar(query: $search.query, selection: $selection, isSearchOpen: $isSearchOpen) }
-        }
-        .sideRail {
-            GlobalRailControls()
-        } lower: {
-            SideRailButton(title: "Settings", symbol: "gearshape") { router.isShowingSettings = true }
-            SideRailButton(title: "Search", symbol: "magnifyingglass") { isSearchOpen = true }
-            NewChatButton(selection: $selection, size: SideRailButton.size)
+            SidebarBar(query: $search.query, selection: $selection, isSearchOpen: $isSearchOpen)
         }
         .overlay {
             if session.isOnline, session.hasLoadedChats, session.recentChats.isEmpty, !search.isActive {
@@ -76,6 +69,7 @@ struct Sidebar: View {
         .task(id: search.query) { await search.run(in: session) }
         .toolbar {
             ToolbarItem(placement: .principal) { Wordmark { isShowingMacs = true } }
+            if sideRail > 0 { GlobalToolbarControls() }
         }
         .sheet(isPresented: $isShowingMacs) { MacsSheet() }
         .sheet(isPresented: $isShowingArchive) { ArchivedChatsView() }
