@@ -44,14 +44,14 @@ struct AccountSection: View {
                 }
             } else { ProgressView() }
         } header: { Text("DeepSeek account") } footer: {
-            if account?.isSignedIn == false { Text("DeepSeek finishes sign-in in a browser on the Mac, so sign in from DSH there. An API key can be set here.") }
+            if account?.isSignedIn == false { Text("DeepSeek finishes sign-in in a browser on your computer, so sign in from DSH there. An API key can be set here.") }
         }
         .task(id: revision) { await load() }
         .confirmationDialog("Sign DSH out of DeepSeek?", isPresented: $isSigningOut, titleVisibility: .visible) {
             Button("Sign Out", role: .destructive) {
                 runner.run { try await session.call("account/signOut", ["client": Self.client]); revision += 1 }
             }
-        } message: { Text("You can only sign in again on your Mac.") }
+        } message: { Text("You can only sign in again on your computer.") }
         .errorAlert(runner)
     }
 

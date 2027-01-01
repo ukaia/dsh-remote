@@ -161,7 +161,7 @@ private struct NewScheduleView: View {
                         Text("None").tag(String?.none)
                         ForEach(session.projects) { Text($0.title).tag(Optional($0.id)) }
                     }
-                } footer: { Text("Each run starts a new chat. DSH has to be running on your Mac at that time.") }
+                } footer: { Text("Each run starts a new chat. DSH has to be running on your computer at that time.") }
             }
             .listCanvas()
             .navigationTitle("New Schedule").navigationBarTitleDisplayMode(.inline)

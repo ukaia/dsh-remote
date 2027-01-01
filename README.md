@@ -1,6 +1,6 @@
 # DSH Remote
 
-Control DeepSeek Harness (DSH) on your Mac from an iPhone or iPad.
+Control DeepSeek Harness (DSH) on your Mac or Windows PC from an iPhone or iPad.
 
 There are two parts: **DSH Remote**, a native iOS app, and
 **dsh-remote-bridge**, a DSH plug-in it connects to. They talk directly to each
@@ -32,24 +32,26 @@ The pictures show made-up projects.
 - Manage projects, browse and search their files, and open a terminal
 - Give each project its own settings: instructions (its AGENTS.md), the model and permissions for new chats, and a mute switch
 - Manage plug-ins, MCP servers, schedules, models, API keys and DSH's settings
-- Pair with several Macs and switch between them
+- Pair with several computers and switch between them
 - Get a notification when a chat needs you or a scheduled task finishes, with an excerpt when a longer reply finishes (not in sideloaded copies)
-- Back up your list of Macs to iCloud, if you want to, and approve new devices without a code
-- See whether your Mac's DSH is up to date
+- Back up your list of computers to iCloud, if you want to, and approve new devices without a code
+- See whether the computer's DSH is up to date
 - Adapts to iPhone, iPad and iPhone Duo
 
 ## Install
 
-### 1. The plug-in, on your Mac
+### 1. The plug-in, on your Mac or Windows PC
 
-Download `dsh-remote-bridge-1.0.7.tgz` from the latest release, then:
+Download `dsh-remote-bridge-1.1.0.tgz` from the latest release, then:
 
 ```sh
-dsh plugin --profile desktop add ./dsh-remote-bridge-1.0.7.tgz
+dsh plugin --profile desktop add ./dsh-remote-bridge-1.1.0.tgz
 ```
 
 DSH picks it up while running. If **Settings > iPhone Remote** does not appear,
-restart DSH. When you update the plug-in, restart DSH afterwards. If macOS asks whether DSH may accept incoming connections, allow it.
+restart DSH. When you update the plug-in, restart DSH afterwards. If macOS asks
+whether DSH may accept incoming connections, allow it. On Windows, if Windows
+Defender Firewall asks, allow DSH on **private networks only**.
 
 ### 2. The app, on your iPhone or iPad
 
@@ -63,25 +65,25 @@ You need iOS 26 or later. Either:
 
 ### 3. Pair
 
-In DSH on your Mac, open **Settings > iPhone Remote** and choose **Show pairing code**. In the
+In DSH on the computer, open **Settings > iPhone Remote** and choose **Show pairing code**. In the
 app, tap **Scan Pairing Code**. The code works once and expires after 5 minutes.
 
 ## Away from home
 
-The app connects straight to your Mac, so the two need a network path. At home
-that is your Wi-Fi. Elsewhere, use a VPN that reaches your Mac, such as
+The app connects straight to the computer running DSH, so the two need a network path. At home
+that is your Wi-Fi. Elsewhere, use a VPN that reaches the computer, such as
 Tailscale or WireGuard. Do not forward the port from your router to the internet.
 
 ## Security
 
-- TLS 1.3, with the Mac's certificate pinned from the pairing code. A different
+- TLS 1.3, with the host computer's certificate pinned from the pairing code. A different
   machine at the same address is refused.
 - Each device signs in with its own P-256 key, held in the Secure Enclave where
   there is one. Nothing reusable is sent over the network.
 - Remove a device at any time in **Settings > iPhone Remote**. It is
   disconnected at once.
 
-**A paired device has the same control over DSH as you have at the Mac.** That
+**A paired device has the same control over DSH as you have at the host computer.** That
 includes running commands and reading files. Pair only devices you trust, and
 remove one you lose.
 
@@ -90,37 +92,38 @@ The wire format is in [docs/PROTOCOL.md](docs/PROTOCOL.md).
 ## Privacy
 
 The app collects no data. Chats, keys and settings go between your device and
-your Mac, and nowhere else, with two optional exceptions:
+the host computer, and nowhere else, with two optional exceptions:
 
-- **Notifications** pass through a small [relay](relay/) and Apple. Your Mac
+- **Notifications** pass through a small [relay](relay/) and Apple. The host computer
   encrypts each one with a key only your device has, so neither can read it. The
   relay keeps no logs and no list of devices.
-- **iCloud backup** puts each Mac's name, addresses and certificate fingerprint
+- **iCloud backup** puts each computer's name, addresses and certificate fingerprint
   in your iCloud Keychain, never a key. A new device still needs your approval.
 
-To show whether DSH is up to date, your Mac asks DeepSeek's update server for the
-newest version number.
+To show whether DSH is up to date, the host computer asks DeepSeek's update server
+for the newest version number for its platform when one is available.
 
 ## Limits
 
 - Sideloaded copies get no notifications: Apple only delivers them to the signed
   App Store and TestFlight app.
-- Signing in to a DeepSeek account ends in a browser on the Mac, so do that in
+- Signing in to a DeepSeek account ends in a browser on the host computer, so do that in
   DSH there. API keys can be set from the app.
-- macOS permission prompts have to be answered at the Mac.
+- Operating-system permission prompts have to be answered at the host computer.
 
 ## Building
 
-Plug-in, with Node 22.19 or later:
+Plug-in, on macOS or Windows with Node 22.19 or later:
 
 ```sh
 cd plugin
 npm ci
+npm run check
 npm test
 npm run package
 ```
 
-App, with Xcode 27 and [XcodeGen](https://github.com/yonaskolb/XcodeGen):
+App, on macOS with Xcode 27 and [XcodeGen](https://github.com/yonaskolb/XcodeGen):
 
 ```sh
 cd ios

@@ -1,8 +1,9 @@
 /** DeepSeek account links and wallet normalization for the account wire schema. */
+import { computerNoun } from './platform.ts'
 import type { BalanceEntry } from './provider-account-types.ts'
 import { decimalString, isRecord, malformed, optional, text } from './provider-account-values.ts'
 
-export const DEEPSEEK_SIGNED_OUT_PROBLEM = 'Sign in to DeepSeek on your Mac.'
+export const DEEPSEEK_SIGNED_OUT_PROBLEM = `Sign in to DeepSeek on your ${computerNoun()}.`
 export const DEEPSEEK_STATE_PROBLEM = 'Could not check your DeepSeek account.'
 export const DEEPSEEK_BALANCE_PROBLEM = 'Could not load your DeepSeek balance.'
 const MAX_URL_LENGTH = 2_048

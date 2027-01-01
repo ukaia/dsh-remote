@@ -101,7 +101,7 @@ private struct BackupOffer: ViewModifier {
 
     func body(content: Content) -> some View {
         @Bindable var app = app
-        content.alert("Back up your Macs to iCloud?", isPresented: $app.isOfferingBackup) {
+        content.alert("Back up your computers to iCloud?", isPresented: $app.isOfferingBackup) {
             Button("Back Up") { app.setBackup(true) }
             Button("Not Now", role: .cancel) {}
         } message: {

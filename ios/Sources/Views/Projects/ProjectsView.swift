@@ -28,7 +28,7 @@ struct ProjectMenu: View {
                     router.sidePath.removeAll { $0 == .project(project.id) }
                 }
             }
-        } message: { Text("The folder and its files stay on your Mac.") }
+        } message: { Text("The folder and its files stay on your computer.") }
         .errorAlert(runner)
     }
 }
@@ -54,10 +54,14 @@ struct ProjectFiles: View {
 struct FolderPicker: View {
     let choose: (String) -> Void
     @Environment(\.dismiss) private var dismiss
+    @State private var stack: [String] = []
 
     var body: some View {
-        NavigationStack {
-            FolderLevel(path: nil) { choose($0); dismiss() }
+        NavigationStack(path: $stack) {
+            FolderLevel(path: nil, choose: { choose($0); dismiss() }, go: { stack.append($0) })
+                .navigationDestination(for: String.self) { path in
+                    FolderLevel(path: path, choose: { choose($0); dismiss() }, go: { stack.append($0) })
+                }
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() } } }
         }
     }
@@ -66,22 +70,30 @@ struct FolderPicker: View {
 private struct FolderLevel: View {
     let path: String?
     let choose: (String) -> Void
+    let go: (String) -> Void
     @Environment(MacSession.self) private var session
     @State private var revision = 0
     @State private var isNaming = false
     @State private var name = ""
+    @State private var isGoing = false
+    @State private var destination = ""
     @State private var runner = ActionRunner()
 
     private struct Folder: Identifiable, Hashable { var id: String; var name: String }
-    private struct Listing { var path: String; var name: String; var folders: [Folder] }
+    private struct Listing { var path: String; var name: String; var parent: String?; var folders: [Folder] }
 
     var body: some View {
         LoadingView(id: revision) { try await load() } content: { listing in
-            List(listing.folders) { folder in
-                NavigationLink { FolderLevel(path: folder.id, choose: choose) } label: { Label(folder.name, systemImage: "folder") }
+            List {
+                if let parent = listing.parent, parent != listing.path, parent != listing.path + "/", parent != listing.path + "\\" {
+                    NavigationLink(value: parent) { Label("Enclosing Folder", systemImage: "arrow.up") }
+                }
+                ForEach(listing.folders) { folder in
+                    NavigationLink(value: folder.id) { Label(folder.name, systemImage: "folder") }
+                }
             }
             .listCanvas()
-            .overlay { if listing.folders.isEmpty { ContentUnavailableView("No folders inside", systemImage: "folder") } }
+            .overlay { if listing.folders.isEmpty && listing.parent == nil { ContentUnavailableView("No folders inside", systemImage: "folder") } }
             .safeAreaInset(edge: .bottom) {
                 Button { choose(listing.path) } label: { Text("Use “\(listing.name)”").lineLimit(1).frame(maxWidth: .infinity) }
                     .buttonStyle(.dshProminent).controlSize(.large).padding()
@@ -100,13 +112,34 @@ private struct FolderLevel: View {
             }
         }
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("New Folder", systemImage: "folder.badge.plus") { name = ""; isNaming = true } } }
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button("Go to Folder", systemImage: "arrow.right.square") { destination = path ?? ""; isGoing = true }
+                Button("New Folder", systemImage: "folder.badge.plus") { name = ""; isNaming = true }
+            }
+        }
+        .alert("Go to Folder", isPresented: $isGoing) {
+            TextField("Path", text: $destination)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+            Button("Cancel", role: .cancel) {}
+            Button("Go") {
+                let next = destination.trimmingCharacters(in: .whitespaces)
+                guard !next.isEmpty else { return }
+                go(next)
+            }
+        }
         .errorAlert(runner)
     }
 
     private func load() async throws -> Listing {
         let result = try await session.call("bridge/directories", JSON(compact: ["path": path.map { JSON($0) }]))
-        return Listing(path: result.path.string ?? "/", name: result.name.string ?? "Mac", folders: result.entries.array.compactMap { entry in
+        let path = result.path.string ?? session.home
+        let provided = result.name.string ?? ""
+        let name = provided.isEmpty || (provided == "/" && RemotePath.style(of: path, platform: session.platform) == .windows)
+            ? RemotePath.lastComponent(of: path, platform: session.platform)
+            : provided
+        let parent = result.parent.string.flatMap { $0.isEmpty ? nil : $0 }
+        return Listing(path: path, name: name, parent: parent, folders: result.entries.array.compactMap { entry in
             entry.path.string.map { Folder(id: $0, name: entry.name.string ?? $0) }
         })
     }

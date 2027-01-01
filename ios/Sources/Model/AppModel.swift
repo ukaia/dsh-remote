@@ -91,7 +91,7 @@ final class AppModel {
     }
 
     func open(_ url: URL) {
-        if let link = PairingLink(url: url) { pendingLink = link } else { linkError = "That is not a valid DSH pairing link. Make a new code on your Mac and try again." }
+        if let link = PairingLink(url: url) { pendingLink = link } else { linkError = "That is not a valid DSH pairing link. Make a new code on your computer and try again." }
     }
 
     func pair(_ link: PairingLink, extraHost: String? = nil) async throws {
@@ -126,7 +126,7 @@ final class AppModel {
                 deviceID: welcome.deviceID, key: key.stored, extraHost: saved.extraHost
             ))
         } catch BridgeError.denied(let code, _) where code == "bridge/protocol" {
-            throw BridgeError.failed("Update the DSH Remote plug-in on this Mac, or scan a pairing code instead.")
+            throw BridgeError.failed("Update the DSH Remote plug-in on this computer, or scan a pairing code instead.")
         }
     }
 

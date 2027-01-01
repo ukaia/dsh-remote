@@ -140,7 +140,7 @@ struct FileListView: View {
         .task(id: query) { await search() }
     }
 
-    private func relative(_ full: String) -> String { full.hasPrefix(path + "/") ? String(full.dropFirst(path.count + 1)) : full }
+    private func relative(_ full: String) -> String { RemotePath.relative(full, under: path, platform: session.platform) }
 
     private func search() async {
         let text = query.trimmingCharacters(in: .whitespaces)
@@ -151,7 +151,11 @@ struct FileListView: View {
         guard let found = try? await session.call("workspaceFiles/search", ["workspaceFileScopeId": JSON(scopeID), "location": ["path": JSON(path)], "request": request]), !Task.isCancelled else { return }
         matches = found.matches.array.compactMap { item in
             guard let relative = item.path.string else { return nil }
-            return Entry(name: (relative as NSString).lastPathComponent, path: (path as NSString).appendingPathComponent(relative), isDirectory: item.type.string == "directory")
+            return Entry(
+                name: RemotePath.lastComponent(of: relative, platform: session.platform),
+                path: RemotePath.join(path, relative, platform: session.platform),
+                isDirectory: item.type.string == "directory"
+            )
         }
     }
 
@@ -159,7 +163,7 @@ struct FileListView: View {
         let list = try await session.call("workspaceFiles/list", ["workspaceFileScopeId": JSON(scopeID), "location": ["path": JSON(path)]])
         return list.entries.array.compactMap { item in
             guard let name = item.name.string else { return nil }
-            return Entry(name: name, path: (path as NSString).appendingPathComponent(name), isDirectory: item.type.string == "directory", size: item.size.int)
+            return Entry(name: name, path: RemotePath.join(path, name, platform: session.platform), isDirectory: item.type.string == "directory", size: item.size.int)
         }
         .sorted { $0.isDirectory != $1.isDirectory ? $0.isDirectory : $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
@@ -194,7 +198,7 @@ private struct FilePreview: View {
 
     private func load() async throws -> Preview {
         let location: JSON = ["workspaceFileScopeId": JSON(scopeID), "location": ["path": JSON(entry.path)]]
-        let type = (entry.name as NSString).pathExtension.lowercased()
+        let type = RemotePath.pathExtension(of: entry.name, platform: session.platform).lowercased()
         if ["png", "jpg", "jpeg", "gif", "webp", "heic", "bmp", "tiff"].contains(type) {
             guard (entry.size ?? 0) < 20_000_000 else { throw BridgeError.failed("This image is too large to show here.") }
             let result = try await session.call("workspaceFiles/readBytes", .object(location.object.merging(["options": [:]]) { $1 }))

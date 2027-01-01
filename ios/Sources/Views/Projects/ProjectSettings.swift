@@ -118,7 +118,7 @@ private struct ProjectInstructions: View {
                 Form {
                     Section {
                         TextEditor(text: $text).frame(minHeight: 260)
-                    } footer: { Text("Saved as \(file) in the project's folder on your Mac.") }
+                    } footer: { Text("Saved as \(file) in the project's folder on your computer.") }
                 }
                 .listCanvas()
             } else if let problem {
@@ -146,7 +146,7 @@ private struct ProjectInstructions: View {
                 text = found.text.string ?? ""
                 file = found.file.string ?? "AGENTS.md"
             } catch BridgeError.remote("bridge/unsupported", _) {
-                problem = String(localized: "Update the DSH Remote plug-in on your Mac to edit instructions.")
+                problem = String(localized: "Update the DSH Remote plug-in on your computer to edit instructions.")
             } catch {
                 problem = error.localizedDescription
             }

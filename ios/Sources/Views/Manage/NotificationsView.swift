@@ -12,7 +12,7 @@ struct NotificationsView: View {
                 if let problem = notifications.problem {
                     Text(problem)
                 } else {
-                    Text("Your Mac encrypts each alert so that only this device can read it. It passes through a small relay and Apple on the way.")
+                    Text("Your computer encrypts each alert so that only this device can read it. It passes through a small relay and Apple on the way.")
                 }
             }
             if notifications.isOn {

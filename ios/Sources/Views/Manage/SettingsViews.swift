@@ -14,7 +14,7 @@ struct SettingsGroup: Identifiable, Hashable {
         /// Why this app only shows the field.
         var readOnlyReason: LocalizedStringResource? {
             switch kind {
-            case .secret, .other: "Change this in DSH on your Mac."
+            case .secret, .other: "Change this in DSH on your computer."
             default: nil
             }
         }
@@ -129,7 +129,7 @@ private struct SettingsGroupView: View {
                     SettingsFieldView(field: field) { value in save(field, value) } reset: { reset(field) }
                 }
                 .disabled(!group.isWritable)
-            } footer: { if !group.isWritable { Text("DSH's settings are read-only on this Mac.") } else if group.needsRestart { Text("Restart DSH on your Mac for changes to take effect.") } }
+            } footer: { if !group.isWritable { Text("DSH's settings are read-only on this computer.") } else if group.needsRestart { Text("Restart DSH on your computer for changes to take effect.") } }
         }
         .listCanvas()
         .navigationTitle(group.title).navigationBarTitleDisplayMode(.inline)

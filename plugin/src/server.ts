@@ -10,6 +10,7 @@ import { WebSocketServer, type WebSocket } from 'ws'
 import { createDirectory, listDirectories, readInstructions, saveInstructions } from './directories.ts'
 import { createVersionCheck } from './dsh.ts'
 import { HostError, type HostGateway } from './host.ts'
+import { computerNoun } from './platform.ts'
 import { ProviderAccounts } from './provider-account.ts'
 import { chatOf, deliver, pushTarget, type Alert } from './push.ts'
 import { PhoneSession, sameSecret, type AskingDevice } from './session.ts'
@@ -30,6 +31,8 @@ export interface BridgeOptions {
   readonly host: string
   readonly version: string
   readonly log: (message: string) => void
+  /** Host platform; tests may inject one to check non-Darwin hostname fallback. */
+  readonly platform?: NodeJS.Platform
   /** Account lookups; tests may inject one with a scripted network. */
   readonly accounts?: ProviderAccounts
 }
@@ -61,6 +64,7 @@ export class BridgeServer {
   private retry: NodeJS.Timeout | undefined
   private invitation: Invitation | undefined
   private listenError: string | undefined
+  private readonly platform: NodeJS.Platform
   private names = { computer: hostname().replace(/\.local$/, ''), local: hostname() }
   private closed = false
   private readonly dshVersion = createVersionCheck()
@@ -72,6 +76,7 @@ export class BridgeServer {
     private readonly gateway: HostGateway,
     private readonly options: BridgeOptions,
   ) {
+    this.platform = options.platform ?? process.platform
     this.accounts = options.accounts ?? new ProviderAccounts({ gateway })
     const { key, cert } = store.identity
     this.server = createServer({ key, cert, minVersion: 'TLSv1.3' }, (_request, response) => {
@@ -96,7 +101,7 @@ export class BridgeServer {
     })
     this.server.on('error', (error: NodeJS.ErrnoException) => {
       this.listenError = error.code === 'EADDRINUSE'
-        ? `Port ${options.port} is already in use on this Mac.`
+        ? `Port ${options.port} is already in use on this ${computerNoun(this.platform)}.`
         : error.message
       options.log(`cannot listen: ${this.listenError}`)
       if (!this.closed) this.retry = setTimeout(() => { this.listen() }, RETRY_LISTEN_MS).unref()
@@ -212,7 +217,7 @@ export class BridgeServer {
   revoke(deviceId: string): boolean {
     const removed = this.store.remove(deviceId)
     for (const { session } of this.sessions.values()) {
-      if (session.deviceId === deviceId) session.end('bridge/unpaired', 'This phone was removed from this Mac.')
+      if (session.deviceId === deviceId) session.end('bridge/unpaired', `This phone was removed from this ${computerNoun(this.platform)}.`)
     }
     return removed
   }
@@ -293,7 +298,7 @@ export class BridgeServer {
 
   private hostInfo(): object {
     return {
-      name: this.names.computer, version: this.options.version, platform: process.platform,
+      name: this.names.computer, version: this.options.version, platform: this.platform,
       port: this.port, hosts: this.addresses(),
     }
   }
@@ -343,7 +348,7 @@ export class BridgeServer {
   }
 
   private async readNames(): Promise<void> {
-    if (process.platform !== 'darwin') return
+    if (this.platform !== 'darwin') return
     const read = async (key: string): Promise<string> =>
       (await promisify(execFile)('/usr/sbin/scutil', ['--get', key])).stdout.trim()
     try {

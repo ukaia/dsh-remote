@@ -1,20 +1,30 @@
-/** Which DeepSeek Harness this Mac runs, and whether DeepSeek has published a newer one. */
+/** Which DeepSeek Harness this computer runs, and whether DeepSeek has published a newer one. */
 import { readFileSync, realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 /** DSH versions this plug-in has been run against. */
 export const TESTED = ['0.4.0-rc.2']
 
-const FEED = `https://download.deepseek.com/dsh-desk/feeds/mac-${process.arch === 'x64' ? 'x64' : 'arm64'}/stable-mac.yml`
 const KEEP_MS = 60 * 60_000
 
 export interface DshVersion {
   readonly installed: string | null
-  /** Null when DeepSeek's update list cannot be read. */
+  /** Null when no official feed is published for this platform, or it cannot be read. */
   readonly latest: string | null
   readonly newer: boolean
   readonly installedTested: boolean
   readonly latestTested: boolean
+}
+
+/**
+ * The official DeepSeek update feed for this platform and architecture, or null when none is
+ * verified. Windows x64 publishes a feed; win-arm64 and win-ia32 publish nothing, so they must
+ * not read the Mac feed. (Verified against download.deepseek.com on 2027-01-01.)
+ */
+export function updateFeed(platform: NodeJS.Platform = process.platform, arch: string = process.arch): string | null {
+  if (platform === 'darwin') return `https://download.deepseek.com/dsh-desk/feeds/mac-${arch === 'x64' ? 'x64' : 'arm64'}/stable-mac.yml`
+  if (platform === 'win32' && arch === 'x64') return 'https://download.deepseek.com/dsh-desk/feeds/win-x64/stable.yml'
+  return null
 }
 
 /** DSH's parts share one version, so the nearest DSH package above the running program names it. */
@@ -56,13 +66,17 @@ export function isNewer(candidate: string, than: string): boolean {
   return order(pre, otherPre) > 0
 }
 
-export function createVersionCheck(installed = installedVersion(), download: typeof fetch = fetch): () => Promise<DshVersion> {
+export function createVersionCheck(
+  installed = installedVersion(), download: typeof fetch = fetch,
+  platform: NodeJS.Platform = process.platform, arch: string = process.arch,
+): () => Promise<DshVersion> {
+  const feed = updateFeed(platform, arch)
   let latest: string | null = null
   let readAt = 0
   return async () => {
-    if (latest === null || Date.now() - readAt > KEEP_MS) {
+    if (feed !== null && (latest === null || Date.now() - readAt > KEEP_MS)) {
       try {
-        const response = await download(FEED, { signal: AbortSignal.timeout(8_000) })
+        const response = await download(feed, { signal: AbortSignal.timeout(8_000) })
         const found = response.ok ? feedVersion((await response.text()).slice(0, 10_000)) : null
         if (found !== null) [latest, readAt] = [found, Date.now()]
       } catch { /* offline: keep what was read before */ }

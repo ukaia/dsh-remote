@@ -47,7 +47,7 @@ final class TerminalModel {
 
     /// Attaches to the chat's terminal, starting one when there is none.
     func run(columns: Int, rows: Int, wanted: String? = nil, startsNew: Bool = false) async {
-        guard let connection = session.connection else { error = String(localized: "Your Mac is not connected."); return }
+        guard let connection = session.connection else { error = String(localized: "Your computer is not connected."); return }
         size = (columns, rows)
         do {
             error = nil

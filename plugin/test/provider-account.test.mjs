@@ -3,6 +3,7 @@ import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
 import { newKey, parseLink, Phone } from './phone.mjs'
 
@@ -15,9 +16,10 @@ await build({
   outfile: join(directory, 'p.mjs'), bundle: true, platform: 'node', format: 'esm',
   banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
 })
-const { ProviderAccounts, BridgeServer, BridgeStore, createGateway, mapOllamaBalance, mapOllamaUsage } = await import(join(directory, 'p.mjs'))
+const { ProviderAccounts, BridgeServer, BridgeStore, createGateway, mapOllamaBalance, mapOllamaUsage } = await import(pathToFileURL(join(directory, 'p.mjs')).href)
 
 const NOW = 1_800_000_000_000
+const COMPUTER = process.platform === 'darwin' ? 'Mac' : process.platform === 'win32' ? 'PC' : 'computer'
 const OLLAMA_CLOUD = 'https://ollama.com/api/balance'
 const OLLAMA_USAGE_7D = 'https://ollama.com/api/usage?range=7d&group_by=model'
 const UNKNOWN_PROBLEM = 'This provider does not have a supported account usage or balance API.'
@@ -375,7 +377,7 @@ test('local Ollama returns unsupported for balance and history without network o
     assert.equal(response.name, 'Ollama (local)')
     assert.equal(response.checkedAt, NOW)
     assert.deepEqual(response.capabilities, { tokenUsage: true, balance: false, history: false })
-    assert.match(response.problem, /Ollama on this Mac/)
+    assert.equal(response.problem, `Ollama on this ${COMPUTER} does not provide account usage or balance.`)
     assert.equal('balance' in response, false)
     assert.equal('usage' in response, false)
     assert.equal(network.calls.length, 0)
@@ -391,7 +393,7 @@ test('local Ollama returns unsupported for balance and history without network o
   })
   const response = await accounts.get({ provider: 'my-local' })
   assert.equal(response.status, 'unsupported')
-  assert.match(response.problem, /Ollama on this Mac/)
+  assert.equal(response.problem, `Ollama on this ${COMPUTER} does not provide account usage or balance.`)
   assert.equal(network.calls.length, 0)
 })
 
@@ -890,7 +892,7 @@ test('DeepSeek signed-out, failed, and malformed balances are safe and never exp
     const accounts = new ProviderAccounts({ gateway, fetch: scriptedFetch(() => { throw new Error('no fetch') }).fetch, now: () => NOW })
     const response = await accounts.get({ provider: 'deepseek-official' })
     assert.equal(response.status, 'unavailable')
-    assert.equal(response.problem, 'Sign in to DeepSeek on your Mac.')
+    assert.equal(response.problem, `Sign in to DeepSeek on your ${COMPUTER}.`)
     assert.equal('balance' in response, false)
     assert.equal(response.usageUrl, DEEPSEEK_LINKS.usageUrl)
     assert.equal(response.topUpUrl, DEEPSEEK_LINKS.topUpUrl)
@@ -1056,7 +1058,7 @@ test('bridge/providerAccount serves DeepSeek, local Ollama, unknown routes, clou
 
     const localResponse = await phone.call('bridge/providerAccount', { provider: 'ollama-local' })
     assert.equal(localResponse.status, 'unsupported')
-    assert.match(localResponse.problem, /Ollama on this Mac/)
+    assert.equal(localResponse.problem, `Ollama on this ${COMPUTER} does not provide account usage or balance.`)
     assert.equal(network.calls.length, 0)
 
     const custom = await phone.call('bridge/providerAccount', { provider: customProvider })

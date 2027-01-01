@@ -168,7 +168,7 @@ private struct Wordmark: View {
             }
             .foregroundStyle(Theme.label).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
         }
-        .buttonStyle(.plain).dynamicTypeSize(...DynamicTypeSize.xLarge).accessibilityHint("Shows your Macs")
+        .buttonStyle(.plain).dynamicTypeSize(...DynamicTypeSize.xLarge).accessibilityHint("Shows your computers")
     }
 }
 
@@ -566,7 +566,7 @@ private struct ProjectsColumn: View {
         }
         .overlay {
             if session.projects.isEmpty, session.isOnline {
-                if session.hasLoadedProjects { ContentUnavailableView("No projects", systemImage: "folder", description: Text("Add a folder from your Mac to start working in it.")) } else { ProgressView() }
+                if session.hasLoadedProjects { ContentUnavailableView("No projects", systemImage: "folder", description: Text("Add a folder from your computer to start working in it.")) } else { ProgressView() }
             }
         }
         .columnPage()

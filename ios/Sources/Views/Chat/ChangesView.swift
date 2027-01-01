@@ -56,6 +56,7 @@ struct LineCounts: View {
 struct ChangedFilesView: View {
     let changes: ChangeSet
     let chatID: String
+    @Environment(MacSession.self) private var session
 
     var body: some View {
         List {
@@ -64,8 +65,8 @@ struct ChangedFilesView: View {
                     NavigationLink { DiffView(file: file, seq: changes.seq, chatID: chatID) } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text((file.name as NSString).lastPathComponent)
-                                if file.name.contains("/") { Text(file.name).font(.footnote).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head) }
+                                Text(RemotePath.lastComponent(of: file.name, platform: session.platform))
+                                if file.name.contains("/") || file.name.contains("\\") { Text(file.name).font(.footnote).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head) }
                             }
                             Spacer(minLength: 8)
                             LineCounts(added: file.added, deleted: file.deleted)
@@ -108,7 +109,7 @@ private struct DiffView: View {
                 .textSelection(.enabled)
             }
         }
-        .navigationTitle((file.name as NSString).lastPathComponent).navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(RemotePath.lastComponent(of: file.name, platform: session.platform)).navigationBarTitleDisplayMode(.inline)
     }
 
     private func row(_ line: Line) -> some View {

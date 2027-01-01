@@ -1,15 +1,17 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { mkdtemp, readFile, stat } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
+import { pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
 import WebSocket from 'ws'
 import { newKey, parseLink, Phone } from './phone.mjs'
 
 const directory = await mkdtemp(join(tmpdir(), 'bridge-test-'))
-await build({ stdin: { contents: "export * from './src/server.ts'; export * from './src/store.ts'; export * from './src/slim.ts'; export * from './src/dsh.ts'; export * from './src/push.ts'", resolveDir: '.', loader: 'ts' }, outfile: join(directory, 'b.mjs'), bundle: true, platform: 'node', format: 'esm', banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" } })
-const { BridgeServer, BridgeStore, createVersionCheck, feedVersion, isNewer, deliver, pushTarget, seal, watch, slimControl, slimFollow, slimList } = await import(join(directory, 'b.mjs'))
+await build({ stdin: { contents: "export * from './src/server.ts'; export * from './src/store.ts'; export * from './src/slim.ts'; export * from './src/dsh.ts'; export * from './src/push.ts'; export * from './src/directories.ts'; export * from './src/platform.ts'", resolveDir: '.', loader: 'ts' }, outfile: join(directory, 'b.mjs'), bundle: true, platform: 'node', format: 'esm', banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" } })
+const { BridgeServer, BridgeStore, createVersionCheck, feedVersion, isNewer, deliver, pushTarget, seal, watch, slimControl, slimFollow, slimList, updateFeed, folderLocation, folderNameAllowed, absoluteFolderPath, directoryFailureMessage, computerNoun } = await import(pathToFileURL(join(directory, 'b.mjs')).href)
 
 const peers = []
 let aborted = 0
@@ -38,6 +40,21 @@ after(() => server.close())
 const invite = () => parseLink(server.invite().url)
 const pair = async () => { const link = invite(); const key = newKey(); return { link, key, phone: await Phone.connect({ ...link, key }) } }
 
+/** Effective DACL trustee SIDs of one NTFS path, read through .NET so it is not locale-dependent. */
+function windowsAcl(target) {
+  const escaped = target.replaceAll("'", "''")
+  const powershell = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+  const script = [
+    `$acl = Get-Acl -LiteralPath '${escaped}'`,
+    '$current = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value',
+    '$sids = @($acl.Access | ForEach-Object { try { $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value } catch { $_.IdentityReference.Value } })',
+    'ConvertTo-Json -Compress @{ current = $current; sids = $sids }',
+  ].join('; ')
+  const output = execFileSync(powershell, ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8' })
+  const parsed = JSON.parse(output.trim())
+  return { current: parsed.current, sids: [].concat(parsed.sids ?? []) }
+}
+
 test('changed files join the journal while DSH still has them', () => {
   const event = { type: 'event', event: { type: 'workspace/changes', seq: 9, time: 1, data: { turn: 2 } } }
   const summary = { files: [{ path: 'a', display: 'a', added: 1, deleted: 0 }], total: 1, added: 1, deleted: 0, cwd: '/x' }
@@ -45,9 +62,19 @@ test('changed files join the journal while DSH still has them', () => {
   assert.equal(slimFollow(event, () => undefined), undefined)
   assert.equal(slimFollow(event), undefined)
 })
-test('state files are private', async () => {
+test('state files are private on POSIX', { skip: process.platform === 'win32' }, async () => {
   assert.equal((await stat(join(directory, 'state'))).mode & 0o777, 0o700)
   assert.equal((await stat(join(directory, 'state/identity.json'))).mode & 0o777, 0o600)
+})
+test('Windows state files are restricted to the current user by an NTFS ACL', { skip: process.platform !== 'win32' }, async () => {
+  const aclDirectory = join(directory, 'acl-state')
+  const aclStore = new BridgeStore(aclDirectory)
+  aclStore.add({ id: 'acl-device', publicKey: 'acl-test-key', name: 'ACL test', model: 'Node', pairedAt: 1, lastSeenAt: 1 })
+  for (const target of [aclDirectory, join(aclDirectory, 'identity.json'), join(aclDirectory, 'devices.json')]) {
+    const { current, sids } = windowsAcl(target)
+    assert.ok(sids.length > 0, `${target} has no ACL entries`)
+    assert.deepEqual([...new Set(sids)], [current], `${target} is accessible to someone other than the current user`)
+  }
 })
 test('pairs, reconnects with the same key, and stores no secret', async () => {
   const { link, key, phone } = await pair()
@@ -57,6 +84,7 @@ test('pairs, reconnects with the same key, and stores no secret', async () => {
   assert.equal(again.device, phone.device)
   await again.close()
   assert.ok(!(await readFile(join(directory, 'state/devices.json'), 'utf8')).includes(link.ticket))
+  if (process.platform !== 'win32') assert.equal((await stat(join(directory, 'state/devices.json'))).mode & 0o777, 0o600)
 })
 test('a pairing code works once, and a new code replaces the old one', async () => {
   const { link } = await pair()
@@ -71,7 +99,7 @@ test('rejects a wrong key, a replayed nonce, and an unknown device', async () =>
   const base = { ...link, ticket: undefined }
   await assert.rejects(Phone.connect({ ...base, key: newKey(), device: phone.device }), { code: 'bridge/denied' })
   await assert.rejects(Phone.connect({ ...base, key, device: phone.device, tamper: 'old-nonce' }), { code: 'bridge/denied' })
-  await assert.rejects(Phone.connect({ ...base, key, device: 'someone' }), { code: 'bridge/unpaired' })
+  await assert.rejects(Phone.connect({ ...base, key, device: 'someone' }), { code: 'bridge/unpaired', message: `This phone is no longer paired with this ${computerNoun()}.` })
 })
 test('a failed proof does not burn the pairing code', async () => {
   const link = invite()
@@ -106,6 +134,7 @@ test('revoking a phone disconnects it and blocks its key', async () => {
   finished.catch(() => {})
   assert.equal(server.revoke(phone.device), true)
   assert.equal(await phone.closed, 4001)
+  assert.equal(phone.denied?.message, `This phone was removed from this ${computerNoun()}.`)
   await assert.rejects(Phone.connect({ ...link, ticket: undefined, key, device: phone.device }), { code: 'bridge/unpaired' })
   assert.equal(peers.at(-1).disposed, true)
 })
@@ -143,6 +172,48 @@ test('folder browsing lists folders only and validates names', async () => {
   await assert.rejects(phone.call('bridge/directories', { path: 'relative' }), { code: 'bridge/invalid' })
   await phone.close()
 })
+test('Windows drive roots and UNC paths get sensible folder names and parents', () => {
+  assert.deepEqual(folderLocation('C:\\', 'win32'), { name: 'C:\\', parent: null })
+  assert.deepEqual(folderLocation('D:\\', 'win32'), { name: 'D:\\', parent: null })
+  assert.deepEqual(folderLocation('C:\\Users\\me', 'win32'), { name: 'me', parent: 'C:\\Users' })
+  assert.deepEqual(folderLocation('\\\\server\\share', 'win32'), { name: 'share', parent: null })
+  assert.deepEqual(folderLocation('\\\\server\\share\\', 'win32'), { name: 'share', parent: null })
+  assert.deepEqual(folderLocation('\\\\server\\share\\folder', 'win32'), { name: 'folder', parent: '\\\\server\\share\\' })
+  assert.deepEqual(folderLocation('/', 'linux'), { name: '/', parent: null })
+  assert.deepEqual(folderLocation('/Users/me', 'darwin'), { name: 'me', parent: '/Users' })
+})
+test('folder names reject what Windows cannot store while POSIX names stay as they were', () => {
+  for (const good of ['New project', 'café', 'a.b', 'CONsole', 'COM10']) assert.ok(folderNameAllowed(good, 'win32'), good)
+  for (const bad of ['CON', 'con.txt', 'NUL', 'aux', 'COM1', 'LPT9', 'COM¹', 'CONIN$', 'bad:name', 'what?', 'a<b', 'a|b', 'a"b', 'a*b', 'trail.', 'tab\tname']) {
+    assert.equal(folderNameAllowed(bad, 'win32'), false, bad)
+  }
+  for (const bad of ['', ' ', '.', '..', ' .. ', 'a/b', 'a\\b', 'a\0b', null]) {
+    assert.equal(folderNameAllowed(bad, 'darwin'), false, JSON.stringify(bad))
+  }
+  assert.equal(folderNameAllowed('a:b', 'darwin'), true)
+  assert.equal(folderNameAllowed('CON', 'darwin'), true)
+})
+test('absolute folder paths accept Windows drive and UNC roots and reject drive-relative paths', () => {
+  assert.equal(absoluteFolderPath('C:\\', 'win32'), 'C:\\')
+  assert.equal(absoluteFolderPath('C:\\Users\\me', 'win32'), 'C:\\Users\\me')
+  assert.equal(absoluteFolderPath('\\\\server\\share', 'win32'), '\\\\server\\share')
+  for (const bad of ['C:', 'C:foo', 'relative', '', undefined, 7]) {
+    assert.throws(() => absoluteFolderPath(bad, 'win32'), error => error.failure.code === 'bridge/invalid', String(bad))
+  }
+  assert.equal(absoluteFolderPath('/Users/me', 'darwin'), '/Users/me')
+  assert.throws(() => absoluteFolderPath('C:\\Users', 'darwin'), error => error.failure.code === 'bridge/invalid')
+})
+test('folder errors and computer wording follow the host platform', () => {
+  assert.equal(directoryFailureMessage('EPERM', 'C:\\Users', 'win32'), "Windows does not let DSH read C:\\Users. Check the folder's permissions in Windows.")
+  assert.equal(directoryFailureMessage('EACCES', '/Users/me', 'darwin'), 'macOS does not let DSH read /Users/me. Allow it under Privacy & Security on the Mac.')
+  assert.equal(directoryFailureMessage('EPERM', '/home/me', 'linux'), "This computer does not let DSH read /home/me. Check the folder's permissions.")
+  assert.equal(directoryFailureMessage('ENOENT', 'C:\\missing', 'win32'), 'C:\\missing does not exist.')
+  assert.equal(directoryFailureMessage('EEXIST', 'C:\\there', 'win32'), 'C:\\there already exists.')
+  assert.equal(directoryFailureMessage('EIO', 'x', 'win32'), 'Could not open x.')
+  assert.equal(computerNoun('darwin'), 'Mac')
+  assert.equal(computerNoun('win32'), 'PC')
+  assert.equal(computerNoun('linux'), 'computer')
+})
 test('history trimming keeps the conversation and the paging position', () => {
   const event = (seq, type, data) => ({ type: 'event', event: { type, seq, time: 1, data } })
   const out = slimFollow({ type: 'snapshot', cursor: 5, records: [
@@ -173,10 +244,30 @@ test('the DSH version is compared with the newest one DeepSeek publishes', async
   assert.ok(isNewer('0.10.0', '0.9.1'))
   assert.ok(!isNewer('0.4.0-rc.2', '0.4.0-rc.2'))
   assert.ok(!isNewer('0.4.0-rc.2', '0.4.0'))
-  const offline = await createVersionCheck('0.4.0-rc.2', async () => { throw new Error('offline') })()
+  const offline = await createVersionCheck('0.4.0-rc.2', async () => { throw new Error('offline') }, 'darwin', 'arm64')()
   assert.deepEqual(offline, { installed: '0.4.0-rc.2', latest: null, newer: false, installedTested: true, latestTested: false })
-  const behind = await createVersionCheck('0.4.0-rc.2', async () => new Response('version: 0.5.0\n'))()
+  const behind = await createVersionCheck('0.4.0-rc.2', async () => new Response('version: 0.5.0\n'), 'darwin', 'arm64')()
   assert.deepEqual([behind.latest, behind.newer, behind.latestTested], ['0.5.0', true, false])
+})
+
+test('update checks read only the verified official feed for the host platform', async () => {
+  assert.equal(updateFeed('darwin', 'arm64'), 'https://download.deepseek.com/dsh-desk/feeds/mac-arm64/stable-mac.yml')
+  assert.equal(updateFeed('darwin', 'x64'), 'https://download.deepseek.com/dsh-desk/feeds/mac-x64/stable-mac.yml')
+  assert.equal(updateFeed('win32', 'x64'), 'https://download.deepseek.com/dsh-desk/feeds/win-x64/stable.yml')
+  for (const [platform, arch] of [['win32', 'arm64'], ['win32', 'ia32'], ['linux', 'x64']]) {
+    assert.equal(updateFeed(platform, arch), null, `${platform}/${arch}`)
+  }
+  const calls = []
+  const download = async (url) => { calls.push(String(url)); return new Response('version: 0.5.0\n') }
+  const windows = await createVersionCheck('0.4.0-rc.2', download, 'win32', 'x64')()
+  assert.deepEqual([windows.latest, windows.newer], ['0.5.0', true])
+  assert.deepEqual(calls, ['https://download.deepseek.com/dsh-desk/feeds/win-x64/stable.yml'])
+  calls.length = 0
+  for (const [platform, arch] of [['win32', 'arm64'], ['win32', 'ia32'], ['linux', 'x64']]) {
+    const none = await createVersionCheck('0.4.0-rc.2', download, platform, arch)()
+    assert.deepEqual([none.latest, none.newer], [null, false], `${platform}/${arch}`)
+  }
+  assert.deepEqual(calls, [])
 })
 
 test('a device without a code gets in only after the owner approves it', async () => {
@@ -287,4 +378,21 @@ test('a project folder\'s instructions can be read and saved', async () => {
   assert.equal(await readFile(join(folder, 'AGENTS.md'), 'utf8'), 'Be brief.')
   await assert.rejects(phone.call('bridge/instructions', { path: 'relative' }), { code: 'bridge/invalid' })
   await phone.close()
+})
+
+test('non-Darwin hosts keep the generic hostname fallback', async () => {
+  const other = new BridgeServer(store, gateway, { port: 0, host: '127.0.0.1', version: 'test', log() {}, platform: 'win32' })
+  try {
+    while (!other.status().listening) await new Promise(resolve => setTimeout(resolve, 10))
+    const expected = hostname().replace(/\.local$/, '')
+    assert.equal(other.status().name, expected)
+    const link = parseLink(other.invite().url)
+    assert.equal(link.name, expected)
+    const phone = await Phone.connect({ ...link, key: newKey() })
+    assert.equal(phone.info.platform, 'win32')
+    assert.equal(phone.info.name, expected)
+    await phone.close()
+  } finally {
+    await other.close()
+  }
 })

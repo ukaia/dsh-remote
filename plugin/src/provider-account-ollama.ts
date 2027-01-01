@@ -1,4 +1,5 @@
 /** Ollama Cloud balance and usage payloads, mapped to the account wire schema. */
+import { computerNoun } from './platform.ts'
 import { DEFAULT_RETRY_SECONDS } from './provider-account-http.ts'
 import {
   ProviderAccountFailure, type BalanceEntry, type BalanceLimit, type Mutable,
@@ -11,7 +12,7 @@ import {
 export const OLLAMA_BALANCE_URL = 'https://ollama.com/api/balance'
 export const OLLAMA_USAGE_URL = 'https://ollama.com/api/usage'
 export const MISSING_OLLAMA_KEY_PROBLEM = 'Add an Ollama API key in Models and Keys.'
-export const LOCAL_OLLAMA_PROBLEM = 'Ollama on this Mac does not provide account usage or balance.'
+export const LOCAL_OLLAMA_PROBLEM = `Ollama on this ${computerNoun()} does not provide account usage or balance.`
 const MAX_NAME_LENGTH = 200
 
 export function ollamaUsageURL(range: ProviderAccountRange): string {

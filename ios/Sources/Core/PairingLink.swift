@@ -34,6 +34,6 @@ struct PairingLink: Hashable, Sendable, Identifiable {
         self.ticket = ticket
         self.hosts = Array(hosts.prefix(12))
         let name = String((fields["name"] ?? "").prefix(80))
-        self.name = name.isEmpty ? "Mac" : name
+        self.name = name.isEmpty ? "Computer" : name
     }
 }

@@ -4,6 +4,9 @@
 sideload IPA without a relay URL or notification extension. With `--upload`, it
 also exports and uploads the signed build to TestFlight.
 
+The release script requires macOS and Xcode. The plug-in alone can be tested and
+packed on macOS or Windows with the commands in the root README's Building section.
+
 App and plug-in versions are independent: bump only the component being changed,
 and increment the iOS build number for every TestFlight upload. Use `app-v<version>`
 and `plugin-v<version>` tags for their respective GitHub releases. Each app release

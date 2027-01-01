@@ -353,7 +353,7 @@ private struct ChatToolbar: ToolbarContent {
                 Button("Project Activity", systemImage: "checklist") { router.isShowingActivity.toggle() }
                     .accessibilityValue(hasActivity ? Text("Working") : Text(verbatim: ""))
             } else if chat.chatID != nil {
-                Button("Macs", systemImage: session.isOnline ? "desktopcomputer" : "desktopcomputer.trianglebadge.exclamationmark") { sheet = .macs }
+                Button("Computers", systemImage: session.isOnline ? "desktopcomputer" : "desktopcomputer.trianglebadge.exclamationmark") { sheet = .macs }
             }
             Menu("More", systemImage: "ellipsis") {
                 if let id = chat.chatID { actions(id) } else {
@@ -391,7 +391,7 @@ private struct ChatToolbar: ToolbarContent {
             Button("Terminal", systemImage: "terminal") { sheet = .terminal }
             if isInProject {
                 Button("Usage", systemImage: "gauge.with.dots.needle.33percent") { sheet = .usage }
-                Button("Macs", systemImage: "desktopcomputer") { sheet = .macs }
+                Button("Computers", systemImage: "desktopcomputer") { sheet = .macs }
             } else {
                 Button("Background Work", systemImage: "checklist") { router.isShowingActivity = true }
             }
@@ -426,6 +426,7 @@ private struct ChatSheetView: View {
     let sheet: ChatSheet
     let chat: ChatModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(MacSession.self) private var session
 
     var body: some View {
         switch sheet {
@@ -437,7 +438,7 @@ private struct ChatSheetView: View {
                 Group {
                     switch sheet {
                     case .files:
-                        if let id = chat.chatID, let directory = chat.directory { FileListView(scopeID: id, path: directory, title: (directory as NSString).lastPathComponent) }
+                        if let id = chat.chatID, let directory = chat.directory { FileListView(scopeID: id, path: directory, title: RemotePath.lastComponent(of: directory, platform: session.platform)) }
                     case .terminal: if let id = chat.chatID { TerminalScreen(chatID: id) }
                     case .outline: OutlineView(chat: chat)
                     default: ChatDetailsView(chat: chat)

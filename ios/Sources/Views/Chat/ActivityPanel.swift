@@ -258,12 +258,13 @@ private struct TodoSection: View {
 private struct ChangesSection: View {
     let changes: ChangeSet
     let chatID: String
+    @Environment(MacSession.self) private var session
 
     var body: some View {
         ActivitySection(title: "Files changed last", count: changes.total) {
             NavigationLink { ChangedFilesView(changes: changes, chatID: chatID) } label: {
                 HStack(spacing: 12) {
-                    Text(changes.files.prefix(3).map { ($0.name as NSString).lastPathComponent }, format: .list(type: .and, width: .narrow)).lineLimit(1)
+                    Text(changes.files.prefix(3).map { RemotePath.lastComponent(of: $0.name, platform: session.platform) }, format: .list(type: .and, width: .narrow)).lineLimit(1)
                     Spacer(minLength: 8)
                     LineCounts(added: changes.added, deleted: changes.deleted)
                 }

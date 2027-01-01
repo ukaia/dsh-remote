@@ -24,7 +24,7 @@ struct ProviderAccountView: View {
         var attempt = 0
     }
 
-    static let updatePlugInProblem = String(localized: "Update the DSH Remote plug-in on your Mac to see account usage and balances.")
+    static let updatePlugInProblem = String(localized: "Update the DSH Remote plug-in on your computer to see account usage and balances.")
 
     var body: some View {
         List {

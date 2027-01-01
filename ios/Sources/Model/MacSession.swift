@@ -102,6 +102,7 @@ final class MacSession: Identifiable {
     private(set) var connection: BridgeConnection?
     private(set) var version = ""
     private(set) var home = ""
+    private(set) var platform = ""
 
     private(set) var chats: [String: ChatSummary] = [:]
     private(set) var hasLoadedChats = false
@@ -225,6 +226,7 @@ final class MacSession: Identifiable {
     /// Macs change address; remember where this one says it is now.
     private func learn(_ info: JSON) {
         version = info.version.string ?? ""
+        platform = info.platform.string ?? ""
         var next = mac
         let hosts = info.hosts.array.compactMap(\.string)
         if !hosts.isEmpty { next.hosts = hosts }
@@ -415,12 +417,12 @@ final class MacSession: Identifiable {
     private func receive(workspace frame: JSON) {
         switch frame.type.string {
         case "baseline", "replace":
-            projects = frame.value.items.array.compactMap(Self.project)
+            projects = frame.value.items.array.compactMap(project)
             hasLoadedProjects = true
             archivedIDs = Set(frame.value.archivedSessionIds.array.compactMap(\.string))
             pinnedIDs = frame.value.pinnedSessionIds.array.compactMap(\.string)
         case "upsert":
-            guard let project = Self.project(frame.workspace) else { return }
+            guard let project = project(frame.workspace) else { return }
             if let index = projects.firstIndex(where: { $0.id == project.id }) { projects[index] = project } else { projects.insert(project, at: 0) }
         case "remove": projects.removeAll { $0.id == frame.workspaceId.string }
         case "order":
@@ -433,10 +435,10 @@ final class MacSession: Identifiable {
         arrange()
     }
 
-    private static func project(_ view: JSON) -> Project? {
+    private func project(_ view: JSON) -> Project? {
         guard let id = view.workspaceId.string, let path = view.path.string else { return nil }
         let title = view.title.string ?? ""
-        return Project(id: id, title: title.isEmpty ? (path as NSString).lastPathComponent : title, path: path,
+        return Project(id: id, title: title.isEmpty ? RemotePath.lastComponent(of: path, platform: platform) : title, path: path,
                        chatIDs: view.sessionIds.array.compactMap(\.string))
     }
 
@@ -608,7 +610,7 @@ final class MacSession: Identifiable {
 
     /// `~/Developer/App` instead of the whole path.
     func shortPath(_ path: String) -> String {
-        !home.isEmpty && path.hasPrefix(home) ? "~" + path.dropFirst(home.count) : path
+        RemotePath.shortening(path, home: home, platform: platform)
     }
 
     /// The default model when DSH's model list lacks it, for example after a provider's models changed.

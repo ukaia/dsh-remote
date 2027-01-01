@@ -4,6 +4,7 @@ import { promisify } from 'node:util'
 import { constants, deflateRaw } from 'node:zlib'
 import type { WebSocket } from 'ws'
 import { HostError, type HostGateway, type PeerScope, type RemoteFailure } from './host.ts'
+import { computerNoun } from './platform.ts'
 import { slimControl, slimFollow, slimList, slimPage, type ChangesLookup } from './slim.ts'
 import type { BridgeStore } from './store.ts'
 
@@ -140,7 +141,7 @@ export class PhoneSession {
     if (message.t === 'auth') {
       const device = store.get(text(message.device, 80))
       if (device === undefined) {
-        this.end('bridge/unpaired', 'This phone is no longer paired with this Mac.')
+        this.end('bridge/unpaired', `This phone is no longer paired with this ${computerNoun()}.`)
         return
       }
       if (!this.proves(device.publicKey, device.id, message.sig)) {

@@ -37,9 +37,15 @@ dsh-remote-bridge/1
 
 The client has 10 seconds and 16 KB to sign in.
 
+`ready.info` carries the host name, plug-in version, Node platform (`darwin`,
+`win32`, or another supported host), listener port, and candidate addresses.
+Paths returned by the bridge's folder and instruction endpoints are absolute
+paths in the host's native format; an iOS client must not parse them as local
+iOS paths.
+
 ### Being let in without a code
 
-A device that knows a Mac from an iCloud backup (its host id, addresses and
+A device that knows a host computer from an iCloud backup (its host id, addresses and
 fingerprint, no key) sends `{"t":"ask","key","name","model","sig"}`, signing its
 own `key` in place of the ticket. The server answers `{"t":"waiting"}` and holds
 the connection for up to 3 minutes until the owner approves it, in DSH or on a
@@ -77,14 +83,14 @@ streams, and adds:
 
 ## Alerts
 
-A phone registers with the relay (`relay/`) and gives each Mac the sealed
+A phone registers with the relay (`relay/`) and gives each host computer the sealed
 address it got back, a random 32-byte key, and which of `input`, `finished` and
-`schedule` it wants. The Mac posts `{address, alert, collapse}` to
+`schedule` it wants. The host posts `{address, alert, collapse}` to
 `<relay>/v1/push`, where `alert` is base64 AES-256-GCM (nonce, ciphertext, tag)
 of `{"t": title, "b": body, "c": chat id, "h": host id}`. The app's notification
 extension decrypts it on the device.
 
 For a successful longer reply, `body` is the turn's last text answer, with
-whitespace collapsed and the existing 400-character cap applied by the Mac. If
+whitespace collapsed and the existing 400-character cap applied by the host. If
 the turn has no text answer, it falls back to `Finished.` Reasoning is never
 included. Failed replies and scheduled tasks keep their status messages.

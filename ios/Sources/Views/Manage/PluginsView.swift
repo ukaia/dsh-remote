@@ -47,7 +47,7 @@ struct PluginsView: View {
         .alert("Plug-in changed", isPresented: Binding { notice != nil } set: { if !$0 { notice = nil } }) { Button("OK") {} } message: { Text(notice ?? "") }
         .confirmationDialog("Turn off the iPhone Remote plug-in?", isPresented: Binding { disconnecting != nil } set: { if !$0 { disconnecting = nil } }, titleVisibility: .visible, presenting: disconnecting) { bundle in
             Button("Turn Off and Disconnect", role: .destructive) { set(bundle, enabled: false) }
-        } message: { _ in Text("This device loses its connection. You can only turn it on again on your Mac.") }
+        } message: { _ in Text("This device loses its connection. You can only turn it on again on your computer.") }
         .errorAlert(runner)
     }
 
@@ -105,11 +105,11 @@ enum PluginChange {
         switch result.application.string {
         case "failed": throw BridgeError.failed(result.error.diagnostic.string ?? result.error.message.string ?? "DSH could not make this change.")
         case "cancelled": throw BridgeError.failed("The change was cancelled.")
-        case "overridden": throw BridgeError.failed("Another setting on your Mac overrides this change.")
-        case "restart-required": return String(localized: "Restart DSH on your Mac to finish.")
+        case "overridden": throw BridgeError.failed("Another setting on your computer overrides this change.")
+        case "restart-required": return String(localized: "Restart DSH on your computer to finish.")
         default:
             let builds = result.pendingBuilds.array.compactMap(\.string)
-            if !builds.isEmpty { return String(localized: "Installed, but these packages want to run build scripts. Approve them on your Mac: \(builds.joined(separator: ", "))") }
+            if !builds.isEmpty { return String(localized: "Installed, but these packages want to run build scripts. Approve them on your computer: \(builds.joined(separator: ", "))") }
             return quiet ? nil : String(localized: "Done. The change is active now.")
         }
     }
@@ -145,9 +145,9 @@ private struct InstallPluginView: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("Package name, Git URL, or path on your Mac", text: $spec, axis: .vertical)
+                    TextField("Package name, Git URL, or path on your computer", text: $spec, axis: .vertical)
                         .textInputAutocapitalization(.never).autocorrectionDisabled().onChange(of: spec) { found = nil }
-                } footer: { Text("Plug-ins run on your Mac with full access to your account. Install only ones you trust.") }
+                } footer: { Text("Plug-ins run on your computer with full access to your account. Install only ones you trust.") }
                 if let found {
                     Section("Found") {
                         LabeledContent("Name", value: found.name.string ?? spec)

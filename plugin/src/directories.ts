@@ -1,10 +1,16 @@
-/** Folder browsing for "add project". DSH Desktop only offers a native Mac dialog, which a phone cannot use. */
+/** Folder browsing for "add project". DSH Desktop only offers a native dialog, which a phone cannot use. */
 import { mkdir, readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join } from 'node:path'
+import { join, posix, win32 } from 'node:path'
 import { HostError } from './host.ts'
 
 const LIMIT = 1_000
+const WINDOWS_RESERVED = /^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]|CONIN\$|CONOUT\$)(?:\.|$)/i
+
+/** `node:path`'s platform rules, pickable so Windows paths are testable on any host. */
+function pathRules(platform: NodeJS.Platform): typeof win32 {
+  return platform === 'win32' ? win32 : posix
+}
 
 export async function listDirectories(requested: unknown): Promise<object> {
   const path = requested === undefined || requested === '' ? homedir() : absolute(requested)
@@ -17,19 +23,28 @@ export async function listDirectories(requested: unknown): Promise<object> {
       else if (entry.isSymbolicLink() && await stat(join(resolved, entry.name)).then(info => info.isDirectory(), () => false)) names.push(entry.name)
     }
     names.sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }))
-    const parent = dirname(resolved)
+    const { name, parent } = folderLocation(resolved)
     return {
-      path: resolved, name: basename(resolved) || '/', parent: parent === resolved ? null : parent, home: homedir(),
-      entries: names.slice(0, LIMIT).map(name => ({ name, path: join(resolved, name) })), truncated: names.length > LIMIT,
+      path: resolved, name, parent, home: homedir(),
+      entries: names.slice(0, LIMIT).map(entry => ({ name: entry, path: join(resolved, entry) })), truncated: names.length > LIMIT,
     }
   } catch (error) {
     throw failure(error, path)
   }
 }
 
+/** The display name and parent of a resolved folder, including Windows drive and UNC roots. */
+export function folderLocation(resolved: string, platform: NodeJS.Platform = process.platform): { name: string; parent: string | null } {
+  const paths = pathRules(platform)
+  // `basename` is empty for "/" and "C:\"; show the root itself instead.
+  const name = paths.basename(resolved) || paths.parse(resolved).root || '/'
+  const parent = paths.dirname(resolved)
+  return { name, parent: parent === resolved ? null : parent }
+}
+
 export async function createDirectory(parent: unknown, name: unknown): Promise<object> {
   const directory = absolute(parent)
-  if (typeof name !== 'string' || name.trim() === '' || /[/\\\0]/.test(name) || name === '.' || name === '..') {
+  if (!folderNameAllowed(name)) {
     throw new HostError({ code: 'bridge/invalid', message: 'That folder name is not allowed.' })
   }
   const path = join(directory, name.trim())
@@ -41,18 +56,41 @@ export async function createDirectory(parent: unknown, name: unknown): Promise<o
   }
 }
 
-function absolute(path: unknown): string {
-  if (typeof path === 'string' && isAbsolute(path)) return path
+/** A single folder name that cannot escape its parent or fail on this platform's file system. */
+export function folderNameAllowed(name: unknown, platform: NodeJS.Platform = process.platform): name is string {
+  if (typeof name !== 'string') return false
+  const trimmed = name.trim()
+  if (trimmed === '' || trimmed === '.' || trimmed === '..' || /[/\\\0]/.test(trimmed)) return false
+  if (platform !== 'win32') return true
+  // Windows forbids these characters, strips trailing dots, and reserves device names.
+  if (/[<>:"|?*\u0000-\u001f]/.test(trimmed) || /[. ]$/.test(trimmed)) return false
+  return !WINDOWS_RESERVED.test(trimmed)
+}
+
+export function absoluteFolderPath(path: unknown, platform: NodeJS.Platform = process.platform): string {
+  if (typeof path === 'string' && pathRules(platform).isAbsolute(path)) return path
   throw new HostError({ code: 'bridge/invalid', message: 'An absolute folder path is required.' })
 }
 
+function absolute(path: unknown): string {
+  return absoluteFolderPath(path)
+}
+
+export function directoryFailureMessage(code: string | undefined, path: string, platform: NodeJS.Platform = process.platform): string {
+  if (code === 'EPERM' || code === 'EACCES') {
+    return platform === 'darwin'
+      ? `macOS does not let DSH read ${path}. Allow it under Privacy & Security on the Mac.`
+      : platform === 'win32'
+        ? `Windows does not let DSH read ${path}. Check the folder's permissions in Windows.`
+        : `This computer does not let DSH read ${path}. Check the folder's permissions.`
+  }
+  return code === 'ENOENT' ? `${path} does not exist.`
+    : code === 'EEXIST' ? `${path} already exists.`
+      : `Could not open ${path}.`
+}
+
 function failure(error: unknown, path: string): HostError {
-  const code = (error as NodeJS.ErrnoException).code
-  const message = code === 'EPERM' || code === 'EACCES' ? `macOS does not let DSH read ${path}. Allow it under Privacy & Security on the Mac.`
-    : code === 'ENOENT' ? `${path} does not exist.`
-      : code === 'EEXIST' ? `${path} already exists.`
-        : `Could not open ${path}.`
-  return new HostError({ code: 'bridge/directory', message })
+  return new HostError({ code: 'bridge/directory', message: directoryFailureMessage((error as NodeJS.ErrnoException).code, path) })
 }
 
 const INSTRUCTION_FILES = ['AGENTS.md', 'CLAUDE.md']
@@ -80,6 +118,6 @@ export async function saveInstructions(path: unknown, text: unknown): Promise<{ 
 }
 
 function projectFolder(path: unknown): string {
-  if (typeof path !== 'string' || !isAbsolute(path)) throw new HostError({ code: 'bridge/invalid', message: 'That is not a folder.' })
+  if (typeof path !== 'string' || !pathRules(process.platform).isAbsolute(path)) throw new HostError({ code: 'bridge/invalid', message: 'That is not a folder.' })
   return path
 }

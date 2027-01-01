@@ -69,7 +69,7 @@ struct ModelsView: View {
                         ForEach(providers) { provider in
                             Button { key = ""; editing = provider } label: {
                                 LabeledContent {
-                                    Text(provider.reference == nil ? "Account" : !provider.hasKey ? "No key" : provider.isRemovable ? "Key set" : "Key from your Mac")
+                                    Text(provider.reference == nil ? "Account" : !provider.hasKey ? "No key" : provider.isRemovable ? "Key set" : "Key from your computer")
                                 } label: { Text(provider.name).foregroundStyle(Theme.label) }
                             }
                             .disabled(provider.reference == nil || !provider.isWritable)
@@ -81,7 +81,7 @@ struct ModelsView: View {
                             }
                             .accessibilityLabel("Account and usage for \(provider.name)")
                         }
-                    } header: { Text("Providers") } footer: { Text("Keys are sent encrypted and stored by DSH on your Mac. This app never keeps or shows them.") }
+                    } header: { Text("Providers") } footer: { Text("Keys are sent encrypted and stored by DSH on your computer. This app never keeps or shows them.") }
                 }
             }
             if session.isOnline { AccountSection() }

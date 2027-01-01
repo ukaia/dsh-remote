@@ -1,6 +1,7 @@
 /** Durable bridge identity and paired devices, readable only by the current user. */
+import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { createTlsIdentity, fingerprint, type TlsIdentity } from './x509.ts'
@@ -36,7 +37,8 @@ export class BridgeStore {
 
   constructor(private readonly directory = join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'remote-bridge')) {
     mkdirSync(directory, { recursive: true, mode: 0o700 })
-    chmodSync(directory, 0o700)
+    if (process.platform === 'win32') restrictWindowsAcl(directory)
+    else chmodSync(directory, 0o700)
     let identity = this.read<Identity>('identity.json')
     if (identity === undefined) {
       identity = { hostId: randomUUID(), ...createTlsIdentity('DSH Remote Bridge') }
@@ -102,7 +104,31 @@ export class BridgeStore {
   private write(name: string, value: unknown): void {
     const target = join(this.directory, name)
     const temporary = `${target}.${process.pid}.tmp`
+    // NTFS ignores POSIX modes; new files inherit the folder ACL set in the constructor.
     writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 })
     renameSync(temporary, target)
+  }
+}
+
+/**
+ * chmod does not set NTFS ACLs. Restrict the state folder and any state files already in it
+ * to the current user with Windows' own icacls, so new files inherit the same private ACL.
+ */
+function restrictWindowsAcl(directory: string): void {
+  const systemRoot = process.env.SystemRoot ?? 'C:\\Windows'
+  const icacls = join(systemRoot, 'System32', 'icacls.exe')
+  const whoami = join(systemRoot, 'System32', 'whoami.exe')
+  let user: string
+  const restrict = (target: string, inheritance: string): void => {
+    execFileSync(icacls, [target, '/inheritance:r', '/grant:r', `${user}:${inheritance}`, '/Q'], { stdio: 'ignore', windowsHide: true })
+  }
+  try {
+    user = execFileSync(whoami, [], { encoding: 'utf8', windowsHide: true }).trim()
+    restrict(directory, '(OI)(CI)F')
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      if (entry.isFile()) restrict(join(directory, entry.name), 'F')
+    }
+  } catch (error) {
+    throw new Error(`remote-bridge: cannot restrict access to ${directory}`, { cause: error })
   }
 }

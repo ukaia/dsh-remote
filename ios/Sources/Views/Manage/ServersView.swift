@@ -26,7 +26,7 @@ struct ServersView: View {
                 }
                 Spacer()
                 if !server.isConfigured {
-                    Text("Managed on your Mac").font(.footnote).foregroundStyle(.secondary)
+                    Text("Managed on your computer").font(.footnote).foregroundStyle(.secondary)
                 } else {
                     Toggle("Enabled", isOn: Binding { server.state != "disabled" } set: { set(server, enabled: $0) }).labelsHidden()
                 }
@@ -69,7 +69,7 @@ struct ServersView: View {
         case "ready", "connected", "open": String(localized: "Connected")
         case "disabled": String(localized: "Off")
         case "waiting-credentials": String(localized: "Needs a credential")
-        case "waiting-authorization": String(localized: "Needs you to sign in on your Mac")
+        case "waiting-authorization": String(localized: "Needs you to sign in on your computer")
         case "": String(localized: "Unknown")
         default: state.replacing("-", with: " ").localizedCapitalized
         }
@@ -98,13 +98,13 @@ private struct AddServerView: View {
             Form {
                 Section { TextField("Name", text: $name) } footer: { Text("Up to 32 letters, numbers, hyphens, and underscores.") }
                 Section {
-                    Picker("Type", selection: $isRemote) { Text("Runs on your Mac").tag(false); Text("Web address").tag(true) }
+                    Picker("Type", selection: $isRemote) { Text("Runs on your computer").tag(false); Text("Web address").tag(true) }
                     if isRemote {
                         TextField("https://", text: $url).keyboardType(.URL)
                     } else {
                         TextField("Command and arguments", text: $command, axis: .vertical).font(.body.monospaced())
                     }
-                } footer: { Text(isRemote ? "Servers that need a sign-in finish it on your Mac." : "This command runs on your Mac with your account.") }
+                } footer: { Text(isRemote ? "Servers that need a sign-in finish it on your computer." : "This command runs on your computer with your account.") }
             }
             .listCanvas()
             .textInputAutocapitalization(.never).autocorrectionDisabled()

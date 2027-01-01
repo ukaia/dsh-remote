@@ -14,15 +14,15 @@ enum BridgeError: LocalizedError, Sendable, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .unreachable: "Your Mac can't be reached. Check that DSH is running and that this device is on the same network or VPN."
-        case .wrongCertificate: "The computer that answered is not the Mac you paired with, so nothing was sent."
+        case .unreachable: "Your computer can't be reached. Check that DSH is running and that this device is on the same network or VPN."
+        case .wrongCertificate: "The computer that answered is not the one you paired with, so nothing was sent."
         case .denied(_, let message): message
-        case .closed: "The connection to your Mac was lost."
-        case .timedOut: "Your Mac took too long to answer."
+        case .closed: "The connection to your computer was lost."
+        case .timedOut: "Your computer took too long to answer."
         // Plug-in 1.0.0 cannot change settings when it was installed while DSH was running.
         case .remote(_, let message), .failed(let message):
             message.contains("HMR transactions cannot be nested")
-                ? "DSH can't change settings until it restarts. Quit and reopen DSH on your Mac, then try again."
+                ? "DSH can't change settings until it restarts. Quit and reopen DSH on your computer, then try again."
                 : message
         }
     }
@@ -389,7 +389,7 @@ actor BridgeConnection {
             settle(sink, with: BridgeError.remote(code: message.e.code.string ?? "", message: message.e.message.string ?? "DSH could not do that."))
         case "hello":
             guard hello == nil else { return }
-            guard message.v.int == 1 else { return finish(.failed("Update DSH Remote or its plug-in on your Mac: they speak different versions.")) }
+            guard message.v.int == 1 else { return finish(.failed("Update DSH Remote or its plug-in on your computer: they speak different versions.")) }
             guard message.host.string == target.hostID, let nonce = message.nonce.string else { return finish(.wrongCertificate) }
             hello = .success(nonce)
             greeting?.resume(returning: nonce)
@@ -400,7 +400,7 @@ actor BridgeConnection {
             admission = nil
         case "requests": joinersChanged.yield(message.v)
         case "denied":
-            finish(.denied(code: message.code.string ?? "", message: message.message.string ?? "Your Mac refused the connection."))
+            finish(.denied(code: message.code.string ?? "", message: message.message.string ?? "Your computer refused the connection."))
         default: break
         }
     }

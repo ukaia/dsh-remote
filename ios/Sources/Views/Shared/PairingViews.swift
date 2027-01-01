@@ -12,12 +12,12 @@ struct WelcomeView: View {
                 Narwhal(width: 120, relativeTo: .title).foregroundStyle(Theme.label)
                 VStack(spacing: 10) {
                     Text("DSH, in your pocket").font(.title.bold()).multilineTextAlignment(.center)
-                    Text("Read chats, start work, and approve commands on your Mac.").foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    Text("Read chats, start work, and approve commands on your computer.").foregroundStyle(.secondary).multilineTextAlignment(.center)
                 }
                 VStack(alignment: .leading, spacing: 18) {
-                    PairingStep(number: 1, text: "On your Mac, install the iPhone Remote plug-in in DSH.")
+                    PairingStep(number: 1, text: "On your computer, install the iPhone Remote plug-in in DSH.")
                     PairingStep(number: 2, text: "Open Settings, then iPhone Remote, and choose “Show pairing code”.")
-                    PairingStep(number: 3, text: "Scan the code here. Everything is encrypted between this device and your Mac.")
+                    PairingStep(number: 3, text: "Scan the code here. Everything is encrypted between this device and your computer.")
                 }
                 Button { isAdding = true } label: {
                     Label("Scan Pairing Code", systemImage: "qrcode.viewfinder").frame(maxWidth: .infinity)
@@ -31,6 +31,11 @@ struct WelcomeView: View {
         .defaultScrollAnchor(.center, for: .alignment)
         .sheet(isPresented: $isAdding) { AddMacView() }
     }
+}
+
+#Preview("Welcome") {
+    WelcomeView()
+        .environment(AppModel())
 }
 
 private struct PairingStep: View {
@@ -64,7 +69,7 @@ struct AddMacView: View {
                         ContentUnavailableView {
                             Label("Camera not available", systemImage: "camera")
                         } description: {
-                            Text(cameraAllowed == false ? "Allow camera access in Settings, or copy the pairing link on your Mac and paste it here." : "Copy the pairing link on your Mac and paste it here.")
+                            Text(cameraAllowed == false ? "Allow camera access in Settings, or copy the pairing link on your computer and paste it here." : "Copy the pairing link on your computer and paste it here.")
                         } actions: {
                             if cameraAllowed == false, let settings = URL(string: UIApplication.openSettingsURLString) {
                                 Link("Open Settings", destination: settings)
@@ -73,7 +78,7 @@ struct AddMacView: View {
                     }
                 }
                 .clipShape(.rect(cornerRadius: 24))
-                Text("In DSH on your Mac, open Settings, then iPhone Remote, and choose “Show pairing code”.")
+                Text("In DSH on your computer, open Settings, then iPhone Remote, and choose “Show pairing code”.")
                     .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 PasteButton(payloadType: String.self) { strings in
                     let found = strings.lazy.compactMap { PairingLink($0) }.first
@@ -82,7 +87,7 @@ struct AddMacView: View {
                 .buttonBorderShape(.capsule)
             }
             .padding()
-            .navigationTitle(again == nil ? "Add a Mac" : "Pair Again")
+            .navigationTitle(again == nil ? "Add a Computer" : "Pair Again")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() } } }
             .navigationDestination(item: $link) { link in PairingProgressView(link: link) { dismiss() } }
@@ -90,8 +95,8 @@ struct AddMacView: View {
                 Text("Copy the link from iPhone Remote in DSH's settings and try again.")
             }
         }
-        .alert("That code is for another Mac", isPresented: $isOtherMac) { Button("OK") {} } message: {
-            Text("Show a pairing code on \(again?.name ?? ""), or use Add a Mac for a new one.")
+        .alert("That code is for another computer", isPresented: $isOtherMac) { Button("OK") {} } message: {
+            Text("Show a pairing code on \(again?.name ?? ""), or use Add a Computer for a new one.")
         }
         .task { cameraAllowed = await AVCaptureDevice.requestAccess(for: .video) }
     }
@@ -125,10 +130,10 @@ private struct PairingProgressView: View {
     var body: some View {
         Form {
             Section {
-                LabeledContent("Mac", value: link.name)
+                LabeledContent("Computer", value: link.name)
                 LabeledContent("Addresses") { Text(link.hosts.joined(separator: "\n")).multilineTextAlignment(.trailing) }
             } footer: {
-                Text("This device will have full control of DSH on this Mac: its chats, files, commands, and settings.")
+                Text("This device will have full control of DSH on this computer: its chats, files, commands, and settings.")
             }
             Section {
                 TextField("Optional", text: $address)
@@ -145,7 +150,7 @@ private struct PairingProgressView: View {
                 } label: {
                     HStack(spacing: 10) {
                         if runner.isBusy { ProgressView() }
-                        Text("Pair with This Mac")
+                        Text("Pair with This Computer")
                     }
                     .frame(maxWidth: .infinity)
                 }

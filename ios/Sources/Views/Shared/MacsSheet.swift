@@ -11,15 +11,15 @@ struct MacsSheet: View {
             List {
                 Section { ForEach(app.sessions) { MacRow(session: $0) } }
                 BackedUpSection()
-                Section { Button { isAdding = true } label: { Label("Add a Mac", systemImage: "plus").foregroundStyle(Theme.label) } }
+                Section { Button { isAdding = true } label: { Label("Add a Computer", systemImage: "plus").foregroundStyle(Theme.label) } }
                 Section {
                     Toggle("Back Up to iCloud", isOn: Binding { app.isBackupOn } set: { app.setBackup($0) })
                 } footer: {
-                    Text("iCloud Keychain keeps each Mac's name, addresses and identity, never a key. A new device still has to be approved. Turning this off deletes the backup on all your devices, which stay paired.")
+                    Text("iCloud Keychain keeps each computer's name, addresses and identity, never a key. A new device still has to be approved. Turning this off deletes the backup on all your devices, which stay paired.")
                 }
             }
             .listCanvas()
-            .navigationTitle("Macs").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("Computers").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close", systemImage: "xmark") { dismiss() } } }
             .navigationDestination(for: MacSession.ID.self) { id in
                 if let session = app.sessions.first(where: { $0.id == id }) { MacDetailsView().environment(session).navigationTitle(session.name).navigationBarTitleDisplayMode(.inline) }
@@ -66,7 +66,7 @@ private struct MacRow: View {
                 Text("\(message) Your pairing is fine.").font(.footnote).foregroundStyle(.secondary)
                 Button("Try Again") { session.reconnect() }.buttonStyle(.dsh).controlSize(.small)
             case .unpaired:
-                Text("This Mac no longer accepts this device. Scan a new code to connect again. Your name for it and your settings stay.").font(.footnote).foregroundStyle(.secondary)
+                Text("This computer no longer accepts this device. Scan a new code to connect again. Your name for it and your settings stay.").font(.footnote).foregroundStyle(.secondary)
                 Button("Pair Again") { isPairing = true }.buttonStyle(.dshProminent).controlSize(.small)
             default: EmptyView()
             }

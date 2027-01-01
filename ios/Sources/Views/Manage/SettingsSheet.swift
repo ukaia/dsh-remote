@@ -11,7 +11,7 @@ enum SettingsPage: String, Hashable, CaseIterable, Identifiable {
         case .schedules: "Schedules"
         case .models: "Models and Keys"
         case .settings: "DSH Settings"
-        case .mac: "This Mac"
+        case .mac: "This Computer"
         case .notifications: "Notifications"
         }
     }
@@ -133,8 +133,8 @@ struct MacDetailsView: View {
                 }
             }
             if session.isOnline { DSHVersionSection() }
-            Section { Button { isPairing = true } label: { Text("Pair Again").foregroundStyle(Theme.label) } } footer: { Text("Scan a new code if this Mac stops accepting this device. It replaces the old pairing.") }
-            Section { Button("Forget This Mac", role: .destructive) { isForgetting = true } }
+            Section { Button { isPairing = true } label: { Text("Pair Again").foregroundStyle(Theme.label) } } footer: { Text("Scan a new code if this computer stops accepting this device. It replaces the old pairing.") }
+            Section { Button("Forget This Computer", role: .destructive) { isForgetting = true } }
         }
         .listCanvas()
         .sheet(isPresented: $isPairing) { AddMacView(again: session) }
@@ -186,7 +186,7 @@ private struct DSHVersionSection: View {
                 } header: { Text("DeepSeek Harness") } footer: {
                     if version.newer.bool == true {
                         Text(version.latestTested.bool == true
-                             ? "A newer DSH is available. Update it on your Mac."
+                             ? "A newer DSH is available. Update it on your computer."
                              : "A newer DSH is available. DSH Remote hasn't been tested with it yet, so some things may stop working after you update.")
                     } else if version.installedTested.bool == false {
                         Text("DSH Remote hasn't been tested with this version of DSH.")
