@@ -6,6 +6,21 @@ extension EnvironmentValues {
     @Entry var isSplit = false
 }
 
+/// What a window has room for.
+struct ColumnFit: Equatable {
+    /// The list lies over the page instead of beside it.
+    private(set) var coversPage = false
+    private(set) var fitsThree = false
+
+    /// In the background iOS lays the app out in other sizes, to take pictures for the app
+    /// switcher. Nobody turned or opened the device then, so those sizes change nothing.
+    mutating func measure(_ size: CGSize, isInBackground: Bool) {
+        guard !isInBackground else { return }
+        fitsThree = size.width >= 1000
+        coversPage = size.height > size.width && size.width < 800
+    }
+}
+
 /// A list beside what is chosen in it. On a narrow portrait screen iOS lays the
 /// list over the page: there it shows while nothing is chosen, and steps aside for a choice.
 /// Where only one fits, the page shows while something is chosen.
@@ -19,24 +34,23 @@ struct TwoColumns<Selection: Hashable, Sidebar: View, Detail: View>: View {
     @ViewBuilder let detail: Detail
     @State private var visibility = NavigationSplitViewVisibility.all
     @State private var column = NavigationSplitViewColumn.detail
-    @State private var coversPage = false
-    @State private var fitsThree = false
+    @State private var size = CGSize.zero
+    @State private var fit = ColumnFit()
     @State private var steppedAside = false
     @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         NavigationSplitView(columnVisibility: $visibility, preferredCompactColumn: $column) { sidebar } detail: { detail }
             .navigationSplitViewStyle(.balanced)
             .environment(\.isSplit, width == .regular)
             .readsVerticalBar(isCompact: width == .compact)
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
-                fitsThree = size.width >= 1000
-                let covers = size.height > size.width && size.width < 800
-                if covers != coversPage { coversPage = covers; settle() }
-            }
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0; measure() }
+            // Turned or opened while away.
+            .onChange(of: phase) { measure() }
             .onChange(of: selection, initial: true) {
                 column = selection == nil ? .sidebar : .detail
-                if coversPage { settle() }
+                if fit.coversPage { settle() }
             }
             // Going back to the list closes the page, so the same row opens it again.
             .onChange(of: Position(column: column, depth: depth)) { old, new in
@@ -46,22 +60,28 @@ struct TwoColumns<Selection: Hashable, Sidebar: View, Detail: View>: View {
                 if old.depth > 0 { column = .detail } else { selection = nil }
             }
             .onChange(of: needsRoom) {
-                if needsRoom, !fitsThree, visibility != .detailOnly {
+                if needsRoom, !fit.fitsThree, visibility != .detailOnly {
                     steppedAside = true
                     withAnimation { visibility = .detailOnly }
                 } else if !needsRoom, steppedAside {
                     steppedAside = false
-                    if !coversPage { withAnimation { visibility = .all } }
+                    if !fit.coversPage { withAnimation { visibility = .all } }
                 }
             }
             // A native sidebar toggle can bring the list back without changing our state.
             // Do not squeeze the page between the list and an inspector that no longer fits.
             .onChange(of: visibility) {
-                if needsRoom, !fitsThree, visibility != .detailOnly { needsRoom = false }
+                if needsRoom, !fit.fitsThree, visibility != .detailOnly { needsRoom = false }
             }
     }
 
-    private func settle() { visibility = coversPage && selection != nil ? .detailOnly : .all }
+    private func measure() {
+        let covered = fit.coversPage
+        fit.measure(size, isInBackground: phase == .background)
+        if fit.coversPage != covered { settle() }
+    }
+
+    private func settle() { visibility = fit.coversPage && selection != nil ? .detailOnly : .all }
 }
 
 private struct Position: Equatable {
