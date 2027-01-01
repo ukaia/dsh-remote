@@ -328,6 +328,23 @@ final class ChatModel: Identifiable {
         try await session.call("session/updateQueue", ["request": ["sessionId": JSON(chatID), "itemId": JSON(prompt.id), "action": action]])
     }
 
+    /// A message can start while it is being edited. The new words then go to the message box.
+    func edit(_ prompt: QueuedPrompt, to text: String) async throws {
+        do { try await updateQueue(prompt, action: ["kind": "edit", "content": [["type": "text", "text": JSON(text)]]]) } catch {
+            draft = draft.isEmpty ? text : draft + "\n" + text
+            if case BridgeError.remote("session/queue-item-not-found", _) = error {
+                throw BridgeError.failed(String(localized: "DSH had already started on this message. Your edit is in the message box."))
+            }
+            throw error
+        }
+    }
+
+    /// DSH keeps queued messages when a turn is stopped or fails, and waits to be told to go on.
+    func sendQueue() async throws {
+        guard let chatID else { return }
+        try await session.call("session/resumeQueue", ["request": ["sessionId": JSON(chatID)]])
+    }
+
     func image(_ image: ChatImage) async throws -> Data {
         guard let chatID else { throw BridgeError.closed }
         let result = try await session.call("session/attachment", ["request": ["sessionId": JSON(chatID), "attachment": image.reference]])

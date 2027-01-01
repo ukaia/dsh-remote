@@ -23,6 +23,11 @@ struct QueuedPrompt: Identifiable, Hashable, Sendable {
     var text: String
     /// Steering messages go into the turn that is running.
     var isSteering: Bool
+    var attachmentCount = 0
+    /// DSH takes only text for an edit and replaces the whole message with it, attachments included.
+    var isTextOnly = true
+    var label: String { text.isEmpty ? attachmentLabel : text }
+    var attachmentLabel: String { "\(attachmentCount) attachment\(attachmentCount == 1 ? "" : "s")" }
 }
 
 struct TodoEntry: Identifiable, Hashable, Sendable {
@@ -162,7 +167,7 @@ final class ChatSummary: Identifiable {
     private static func queued(_ message: JSON, isSteering: Bool) -> QueuedPrompt? {
         guard message.source.kind.string == "user", let id = message.id.string else { return nil }
         let (text, images, files) = TranscriptBuilder.prompt(message.content.array)
-        let extras = images.count + files.count
-        return QueuedPrompt(id: id, text: text.isEmpty ? "\(extras) attachment\(extras == 1 ? "" : "s")" : text, isSteering: isSteering)
+        return QueuedPrompt(id: id, text: text, isSteering: isSteering, attachmentCount: images.count + files.count,
+                            isTextOnly: message.content.array.allSatisfy { $0.type.string == "text" })
     }
 }

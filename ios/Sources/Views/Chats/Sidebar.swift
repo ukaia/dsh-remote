@@ -563,7 +563,8 @@ private struct ProjectColumn: View {
 
     var body: some View {
         let project = session.projects.first { $0.id == id }
-        let chats = session.chatsByProject[id] ?? []
+        let chats = session.chats(in: id)
+        let isEmpty = chats.pinned.isEmpty && chats.others.isEmpty
         List(selection: $selection) {
             if let project {
                 // The column beside a chat is too narrow to hold the name between its buttons.
@@ -578,16 +579,21 @@ private struct ProjectColumn: View {
                     }
                     .buttonStyle(.plain).sidebarRow().accessibilityHint("Shows this project's settings")
                 }
-                if !chats.isEmpty {
+                if !isEmpty {
                     NavigationLink(value: Place.files(id)) {
                         Label("Files", systemImage: "folder").foregroundStyle(Theme.label).tint(Theme.label).frame(minHeight: 44)
                     }
                     .sidebarRow(isSelected: router.openPlace == .files(id))
                 }
-                Section {
-                    ChatRows(chats: chats, runner: runner, selection: router.openPlace)
-                    if chats.isEmpty { Text("No chats yet in \(project.title)").foregroundStyle(.secondary).frame(minHeight: 44).sidebarRow() }
-                } header: { Text("Chats").sidebarHeader() }
+                if !chats.pinned.isEmpty {
+                    Section { ChatRows(chats: chats.pinned, runner: runner, selection: router.openPlace) } header: { Text("Pinned").sidebarHeader() }
+                }
+                if !chats.others.isEmpty || isEmpty {
+                    Section {
+                        ChatRows(chats: chats.others, runner: runner, selection: router.openPlace)
+                        if isEmpty { Text("No chats yet in \(project.title)").foregroundStyle(.secondary).frame(minHeight: 44).sidebarRow() }
+                    } header: { Text("Chats").sidebarHeader() }
+                }
             } else if session.hasLoadedProjects {
                 Text("This project was removed").foregroundStyle(.secondary).sidebarRow()
             }

@@ -656,9 +656,33 @@ final class MacSession: Identifiable {
         try await call("session/rename", ["request": ["sessionId": JSON(chatID), "title": JSON(title)]])
     }
 
+    /// A project's chats the way the main list has them: pinned ones first, in their own order.
+    func chats(in projectID: String) -> (pinned: [ChatSummary], others: [ChatSummary]) {
+        let chats = chatsByProject[projectID] ?? []
+        return (pinnedChats.filter { pinned in chats.contains { $0.id == pinned.id } }, chats.filter { !pinnedIDs.contains($0.id) })
+    }
+
+    /// "Plan" becomes "Plan (1)", then "Plan (2)", as in DSH's own app.
+    nonisolated static func copyTitle(of title: String, taken: Set<String>) -> String {
+        var base = title + " ", number = 0, brackets: (Character, Character) = ("(", ")")
+        for (open, close) in [("(", ")"), ("（", "）")] as [(Character, Character)] where title.last == close {
+            guard let start = title.lastIndex(of: open), let last = Int(title[title.index(after: start)...].dropLast()), last >= 0, last < .max else { continue }
+            (base, number, brackets) = (String(title[..<start]), last, (open, close))
+        }
+        var next: String
+        repeat {
+            number += 1
+            next = "\(base)\(brackets.0)\(number)\(brackets.1)"
+        } while taken.contains(next)
+        return next
+    }
+
+    /// Copies a chat, up to one of its events or its last finished turn. DSH gives the copy the same title.
     func fork(_ chatID: String, at seq: Int? = nil) async throws -> String {
         let result = try await call("session/fork", ["request": JSON(compact: ["sessionId": JSON(chatID), "atSeq": seq.map { JSON($0) }])])
         guard let id = result.sessionId.string else { throw BridgeError.failed("DSH did not return the new chat.") }
+        // The copy is there and usable, even if it keeps the old title.
+        if let title = chats[chatID]?.title, !title.isEmpty { try? await rename(id, to: Self.copyTitle(of: title, taken: Set(chats.values.map(\.title)))) }
         return id
     }
 

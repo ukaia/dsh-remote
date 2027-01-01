@@ -7,19 +7,57 @@ struct ChatFooter: View {
     let chat: ChatModel
     let runner: ActionRunner
     @Environment(MacSession.self) private var session
+    /// Here and not in the queue, which goes away when its last message starts.
+    @State private var editing: QueuedPrompt?
 
     var body: some View {
         VStack(spacing: 10) {
             if let id = chat.chatID, let request = session.requests(for: id).first {
                 RequestCard(request: request, chat: chat).id(request.id)
             }
-            if let queue = chat.summary?.queue, !queue.isEmpty { QueueView(queue: queue, chat: chat, runner: runner) }
+            if let queue = chat.summary?.queue, !queue.isEmpty { QueueView(queue: queue, chat: chat, runner: runner) { editing = $0 } }
             if chat.draft.hasPrefix("/") { CommandSuggestions(chat: chat) }
             Composer(chat: chat, runner: runner)
         }
         .padding(.horizontal, 12).padding(.bottom, 8)
         .frame(maxWidth: 804).frame(maxWidth: .infinity)
         .contentColors()
+        .sheet(item: $editing) { prompt in
+            QueuedMessageEditor(prompt: prompt) { text in runner.run { try await chat.edit(prompt, to: text) } }
+        }
+    }
+}
+
+/// A sheet and not an alert, whose text field joins the lines of a message into one.
+private struct QueuedMessageEditor: View {
+    let prompt: QueuedPrompt
+    let save: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var text: String
+    @FocusState private var isFocused: Bool
+
+    init(prompt: QueuedPrompt, save: @escaping (String) -> Void) {
+        self.prompt = prompt
+        self.save = save
+        _text = State(initialValue: prompt.text)
+    }
+
+    var body: some View {
+        NavigationStack {
+            TextEditor(text: $text).focused($isFocused)
+                .scrollContentBackground(.hidden).padding(.horizontal, 12)
+                .background(Theme.canvas, ignoresSafeAreaEdges: .all)
+                .navigationTitle("Edit Message").navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Save", systemImage: "checkmark") { save(text); dismiss() }.disabled(text.allSatisfy(\.isWhitespace) || text == prompt.text)
+                    }
+                }
+        }
+        .presentationDetents([.medium, .large])
+        .interactiveDismissDisabled(text != prompt.text)
+        .onAppear { isFocused = true }
     }
 }
 
@@ -277,46 +315,71 @@ private struct QueueView: View {
     let queue: [QueuedPrompt]
     let chat: ChatModel
     let runner: ActionRunner
-    @State private var editing: QueuedPrompt?
-    @State private var text = ""
+    let edit: (QueuedPrompt) -> Void
     /// Three and a half rows, so it shows that there is more to scroll to.
     @ScaledMetric(relativeTo: .subheadline) private var scrollHeight = 140
 
     var body: some View {
-        Group {
+        VStack(spacing: 0) {
             if queue.count > 3 { ScrollView { rows }.frame(height: scrollHeight) } else { rows }
+            if isWaiting {
+                Divider().padding(.horizontal, 14)
+                Button { runner.run { try await chat.sendQueue() } } label: {
+                    Label(queue.count == 1 ? "Send Queued Message" : "Send Queued Messages", systemImage: "arrow.up")
+                        .font(.subheadline.weight(.medium)).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
+                }
+                .buttonStyle(.plain).padding(.horizontal, 14)
+            }
         }
         .padding(.vertical, 4).floatingCard(cornerRadius: Theme.Radius.extraLarge)
-        .alert("Edit Message", isPresented: Binding { editing != nil } set: { if !$0 { editing = nil } }) {
-            TextField("Message", text: $text)
-            Button("Cancel", role: .cancel) {}
-            Button("Save") { if let editing { update(editing, ["kind": "edit", "content": [["type": "text", "text": JSON(text)]]]) } }
-        }
     }
+
+    /// Nothing runs that would get to these messages. One just sent is in the queue for a moment too.
+    private var isWaiting: Bool { !chat.isRunning && !chat.isSending && chat.outgoing.isEmpty }
 
     private var rows: some View {
         VStack(spacing: 0) {
             ForEach(queue) { prompt in
                 HStack {
                     Image(systemName: prompt.isSteering ? "arrow.turn.down.right" : "text.append").foregroundStyle(.secondary)
-                    Text(prompt.text).lineLimit(1)
+                    Text(prompt.label).lineLimit(1)
+                    if prompt.attachmentCount > 0, !prompt.text.isEmpty {
+                        Image(systemName: "paperclip").foregroundStyle(.secondary).accessibilityLabel(prompt.attachmentLabel)
+                    }
                     Spacer()
-                    Menu {
-                        if !prompt.isSteering, chat.isRunning { Button("Send Now", systemImage: "arrow.turn.down.right") { update(prompt, ["kind": "steer"]) } }
-                        Button("Edit", systemImage: "pencil") { text = prompt.text; editing = prompt }
-                        Button("Remove", systemImage: "trash", role: .destructive) { update(prompt, ["kind": "remove"]) }
-                    } label: {
+                    Menu { actions(prompt) } label: {
                         Label("Queued Message", systemImage: "ellipsis").foregroundStyle(Theme.label)
+                            .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44).contentShape(.rect)
                     }
                     .menuIconColors()
-                    .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44).contentShape(.rect)
                 }
-                .font(.subheadline).padding(.horizontal, 14).padding(.vertical, 4)
+                .font(.subheadline).padding(.horizontal, 14).padding(.vertical, 4).contentShape(.rect)
+                .contextMenu { Group { actions(prompt) }.menuIconColors() } preview: { QueuedMessagePreview(prompt: prompt) }
             }
         }
     }
 
+    @ViewBuilder private func actions(_ prompt: QueuedPrompt) -> some View {
+        if !prompt.isSteering, chat.isRunning { Button("Send Now", systemImage: "arrow.turn.down.right") { update(prompt, ["kind": "steer"]) } }
+        if prompt.isTextOnly { Button("Edit", systemImage: "pencil") { edit(prompt) } }
+        Button("Remove", systemImage: "trash", role: .destructive) { update(prompt, ["kind": "remove"]) }
+    }
+
     private func update(_ prompt: QueuedPrompt, _ action: JSON) { runner.run { try await chat.updateQueue(prompt, action: action) } }
+}
+
+/// A queued message in full, which its row cuts to one line.
+private struct QueuedMessagePreview: View {
+    let prompt: QueuedPrompt
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !prompt.text.isEmpty { Text(prompt.text).foregroundStyle(Theme.label) }
+            if prompt.attachmentCount > 0 { Label(prompt.attachmentLabel, systemImage: "paperclip").font(.footnote).foregroundStyle(Theme.secondaryLabel) }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(16).frame(width: 300, alignment: .leading).background(Theme.raised)
+    }
 }
 
 private struct ModelPicker: View {

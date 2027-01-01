@@ -50,25 +50,44 @@ private struct AnswerView: View {
     @Environment(Router.self) private var router
 
     let showsActions: Bool
+    @State private var isAskingToBranch = false
+    @State private var isBranching = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             MarkdownView(blocks: blocks)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .contextMenu { Group { CopyButton(text: source); ShareLink(item: source); branch }.menuIconColors() }
+                .contextMenu { Group { CopyButton(text: source); ShareLink(item: source); branchButton(action: branch) }.menuIconColors() }
             if showsActions {
-                HStack(spacing: 4) {
-                    Group { CopyButton(text: source); ShareLink(item: source); branch }
-                        .labelStyle(.iconOnly).frame(minWidth: 36, minHeight: 36).contentShape(.rect)
+                HStack(spacing: 0) {
+                    Group {
+                        CopyButton(text: source)
+                        ShareLink(item: source)
+                        // Only a symbol here, and it leaves this chat, so it asks first.
+                        branchButton { isAskingToBranch = true }
+                            .confirmationDialog("Continue in a new chat?", isPresented: $isAskingToBranch, titleVisibility: .visible) {
+                                Button("Continue in a New Chat", action: branch)
+                            } message: { Text("The new chat starts as a copy of this one, up to this response. This chat stays as it is.") }
+                    }
+                    .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44).contentShape(.rect)
                 }
-                .buttonStyle(.plain).font(.footnote).foregroundStyle(.secondary).padding(.leading, -10)
+                .buttonStyle(.plain).font(.footnote).foregroundStyle(.secondary).padding(.leading, -14).padding(.vertical, -4)
             }
         }
     }
 
-    @ViewBuilder private var branch: some View {
-        if let seq, let id = chat.chatID {
-            Button("Continue in a New Chat", systemImage: "arrow.triangle.branch") { runner.run { router.open(.chat(try await session.fork(id, at: seq))) } }
+    @ViewBuilder private func branchButton(action: @escaping () -> Void) -> some View {
+        if seq != nil, chat.chatID != nil {
+            Button("Continue in a New Chat", systemImage: "arrow.triangle.branch", action: action).disabled(isBranching)
+        }
+    }
+
+    private func branch() {
+        guard let seq, let id = chat.chatID, !isBranching else { return }
+        isBranching = true
+        runner.run {
+            defer { isBranching = false }
+            router.open(.chat(try await session.fork(id, at: seq)))
         }
     }
 }
