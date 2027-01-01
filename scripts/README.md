@@ -1,4 +1,20 @@
-# Release scripts
+# Scripts
+
+## Build and test the app
+
+```sh
+scripts/ios.sh setup   # once per worktree: link signing settings, generate the project
+scripts/ios.sh build
+scripts/ios.sh test    # add -only-testing:DSHRemoteTests/<Suite> for part of it
+```
+
+Only one build runs at a time across all worktrees of this repository. A second one, including
+`release.sh`, is refused with exit code 75, or 1 if an `xcodebuild` started elsewhere is running.
+The lock is released when its holder exits, so it never needs deleting. Builds started inside Xcode
+are not visible to it. Tests use the **DSH Remote Duo** simulator; set `DSH_SIMULATOR` for another
+one. Output goes to `ios/build/ios.log`.
+
+## Release
 
 `release.sh` packages the plug-in, archives the iOS app, and writes the unsigned
 sideload IPA without a relay URL or notification extension. With `--upload`, it

@@ -13,6 +13,10 @@ if [[ "${1:-}" != "" && "${1:-}" != "--upload" ]]; then
     exit 2
 fi
 
+# Before anything is deleted: a second release would remove the first one's files.
+source "$ROOT/scripts/build-lock.sh"
+hold_build_lock "$ROOT/scripts/release.sh" "$@"
+
 # Only ever replace this exact ignored build directory.
 if [[ "$WORK" != "$IOS/build/release" ]]; then
     echo "Refusing to replace an unexpected release directory." >&2

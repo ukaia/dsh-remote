@@ -79,37 +79,38 @@ No production mocks, fake data, placeholder screens, or dead controls. If a real
 
 ## 5. Build, test, and look at it
 
-Work from the repository root. The Xcode project is `ios/DSHRemote.xcodeproj`, generated from `ios/project.yml`.
+Work from the root of your own worktree (see "One worktree per session" in `AGENTS.md`). The Xcode project is `ios/DSHRemote.xcodeproj`, generated from `ios/project.yml`.
 
-1. If `mcp__xcode__XcodeListWorkspaces` shows no DSH Remote workspace, call `mcp__xcode__XcodeOpenWorkspace` with the absolute path of `ios/DSHRemote.xcodeproj`.
-2. After adding/removing Swift files or changing targets/settings, run `xcodegen generate` in `ios/` (or the installed `/opt/homebrew/bin/xcodegen`).
-3. `mcp__xcode__BuildProject`. On failure, `mcp__xcode__GetBuildLog` and fix the first root error; do not stack speculative fixes.
-4. `mcp__xcode__RunAllTests`. Use `mcp__xcode__RunSomeTests` for a focused loop, but finish with the full suite. Tests use Swift Testing (`import Testing`, `@Test`, `#expect`), not XCTest, unless a target explicitly requires otherwise.
-5. Visible UI change: inspect it. Use `mcp__xcode__RenderPreview` for a previewable view, or the `device-interaction` skill flow on simulator (start workspace session, install/run, screenshot, interact). Read the resulting screenshot with `read_image` and check layout, clipping, empty/error states, and dark/light appearance as relevant.
-6. Only one simulator at a time. Use the **DSH Remote Duo** simulator (`iPhone Duo` is shared with another project). Check `pgrep -fl xcodebuild` before starting a long build. Wait for a run you did not start; never kill it.
-7. Device sessions are exclusive, and other chats use the same simulator:
-   - Start one session with a unique name, such as the task plus the time. Names cannot be reused soon after closing.
-   - To delegate the check, give the session key to exactly one subagent and do not use it yourself meanwhile. The subagent must not start its own session.
-   - Call `mcp__xcode__DeviceInteractionEndSession` when finished, including after a failure.
-   - On "already in use by a different session", do not take over or retry in a loop. Finish the build and tests, then report the UI as not visually verified.
-   - On repeated timeouts or "cannot be connected", retry once with a new session, then report it.
+1. Run `scripts/ios.sh setup` once. It links the signing settings and generates the project. Run it again after adding or removing Swift files or changing targets and settings.
+2. Call `mcp__xcode__XcodeOpenWorkspace` with the absolute path of **this worktree's** project, and pass the returned `workspaceIdentifier` to every later call. Other copies of the same project can be open.
+3. Build with `scripts/ios.sh build` or `mcp__xcode__BuildProject`. On failure, fix the first root error; do not stack speculative fixes.
+4. Test with `scripts/ios.sh test` or `mcp__xcode__RunAllTests`. While iterating, use `scripts/ios.sh test -only-testing:DSHRemoteTests/<Suite>` or `mcp__xcode__RunSomeTests`, but finish with the full suite. Tests use Swift Testing (`import Testing`, `@Test`, `#expect`), not XCTest.
+5. Look at every visible change; see "Looking at the UI" below.
+6. One build at a time. `scripts/ios.sh` refuses while another build runs: wait, never stop it. It cannot see builds inside Xcode, so before an MCP build check `pgrep -x xcodebuild` and that `mcp__xcode__GetBuildLog` reports no build in progress.
+
+### Looking at the UI
+
+Start with a preview: it needs no simulator session and no paired computer. `ios/Sources/Views/Shared/ScreenPreviews.swift` has the main screens with sample data.
+
+- Call `mcp__xcode__RenderPreview` with `DSHRemote/Sources/Views/Shared/ScreenPreviews.swift` and the preview's position in the file, counted from 0. Read the image with `read_image`.
+- For a screen or state that is missing, add a `#Preview` there. Sample data stays inside `#if DEBUG`.
+- Previews are not connected. They do not prove networking, notifications, or a real Live Activity.
+
+Use the simulator for taps, navigation, keyboard, and folding. Use only **DSH Remote Duo** (`iPhone Duo` is shared with another project).
+
+- Sessions are exclusive, and other chats use the same simulator. Start one with a unique name, such as the task plus the time; names cannot be reused soon after closing.
+- Send input with `mcp__xcode__DeviceInteractionSynthesize`. Apple's `device-interaction` skill calls it `DeviceEventSynthesize`, which does not exist here.
+- Tap the hit point from the latest hierarchy, never a position guessed from the screenshot. Then wait with `w 1` and capture again, because the first capture can be in the middle of a transition.
+- A blank or black capture is not proof of a bug. Capture again and compare it with the hierarchy. On the Duo, `simctl io` needs `--display=1`, and has returned blank frames while the app was drawing correctly.
+- Xcode 27 shows simulators in Device Hub; there is no Simulator app. Do not use its window as evidence: it can show old frames when covered.
+- To delegate the check, give the session key to exactly one subagent and do not use it yourself meanwhile. The subagent must not start its own session.
+- On "already in use by a different session", do not take over or retry in a loop. Report the UI as not visually verified. On repeated timeouts or "cannot be connected", retry once with a new session, then report it.
+- Do not reboot the simulator or attach a debugger to an app you did not start.
+- Call `mcp__xcode__DeviceInteractionEndSession` when finished, including after a failure.
 
 ## 6. Fallback when MCP tools are absent
 
-Tell the user once that this chat has no Xcode MCP tools (a new DSH chat after restarting DSH usually gets them). Then use the same project through the shell:
-
-```sh
-cd ios   # from the repository root
-xcodegen generate
-xcodebuild -project DSHRemote.xcodeproj -scheme DSHRemote \
-  -destination 'platform=iOS Simulator,name=DSH Remote Duo' \
-  -derivedDataPath DerivedData build
-xcodebuild -project DSHRemote.xcodeproj -scheme DSHRemote \
-  -destination 'platform=iOS Simulator,name=DSH Remote Duo' \
-  -derivedDataPath DerivedData test
-```
-
-Use `xcrun simctl` and `xcrun simctl io booted screenshot <path>` for simulator verification. If the destination is unavailable, list devices with `xcrun simctl list devices available` and use a valid available iPhone/iPad simulator. Still report the actual build/test output and inspect screenshots before claiming a UI fix.
+Tell the user once that this chat has no Xcode MCP tools (a new DSH chat after restarting DSH usually gets them). `scripts/ios.sh` builds and tests without them. For a screenshot, use `xcrun simctl io 'DSH Remote Duo' screenshot --display=1 <path>`, and mind the blank frames described above. If you could not see the change, say so.
 
 ## 7. Finish criteria
 
@@ -118,6 +119,7 @@ A change is done only when you can state:
 - which files changed and why the implementation is the native solution;
 - that the build for `DSHRemote` succeeded (with the tool/command used);
 - that the full test suite passed, or the exact failing test and why it is out of scope;
+- for a bug fix, the test that failed before the fix and passes after it;
 - for UI work, what you looked at in a preview or simulator screenshot;
 - what remains unverified, if anything.
 

@@ -1,6 +1,6 @@
 # DSH Remote — agent instructions
 
-DSH Remote is a native SwiftUI iOS app (`ios/`), a TypeScript DSH plug-in (`plugin/`), and a Cloudflare relay (`relay/`). Use `git log`, `git status`, and `ios/project.yml` for current state and version. `HANDOFF.md` is background and release notes; its "Current state" section is a dated snapshot, so trust git where they differ. It is local-only; never commit it.
+DSH Remote is a native SwiftUI iOS app (`ios/`), a TypeScript DSH plug-in (`plugin/`), and a Cloudflare relay (`relay/`). Use `git log`, `git status`, and `ios/project.yml` for current state and version. `HANDOFF.md` is background and release notes; its "Current state" section is a dated snapshot, so trust git where they differ. It is local-only, so it exists only in the main checkout, not in worktrees; never commit it.
 
 ## Non-negotiable: native Apple solutions first
 
@@ -25,6 +25,15 @@ Approved by the user:
 
 The app follows DSH's own look. Use the colors and shapes in `ios/Sources/Views/Shared/Theme.swift`; where it has none, use the system's. Do not replace a `Theme` color with a system default or add a literal color in a view.
 
+## One worktree per session
+
+Several sessions work here at once. Any session that changes files works in its own worktree; reading does not need one.
+
+1. **Start:** `enter_worktree` with a short task name (or `git worktree add .agents/worktrees/<name> -b <name>`), then `scripts/ios.sh setup`. For plug-in or relay work, also run `npm ci` in that folder.
+2. **Build and test:** `scripts/ios.sh build` and `scripts/ios.sh test` from the worktree. They allow one build at a time across all worktrees. If one answers "Refused", wait and try again; never stop the other build or bypass the lock.
+3. **Xcode MCP:** open this worktree's own `ios/DSHRemote.xcodeproj` and pass its `workspaceIdentifier` to every call. Without it you may build the main checkout's code instead of yours. Xcode asks the user to approve each new project; if it does, tell the user, carry on with the scripts, and never approve it yourself.
+4. **Finish:** commit on the branch and report its name. Merge into `main` only when asked, and only if `main` is clean and the tests pass on the result. Never push unless asked.
+
 ## Hard rules for this repo
 
 - Deployment target is **iOS 26.0**; toolchain is Xcode 27 / Swift 6 with warnings treated as errors. Guard iOS 27-only APIs with availability checks. Keep code concurrency-clean.
@@ -37,13 +46,14 @@ The app follows DSH's own look. Use the colors and shapes in `ios/Sources/Views/
 
 ## Required loop for every iOS/Swift change
 
-1. **Read first.** Read the relevant source, `HANDOFF.md`, and `git diff --stat`. Understand the existing native pattern before changing it.
+1. **Read first.** Read the relevant source, the main checkout's `HANDOFF.md`, and `git diff --stat`. Understand the existing native pattern before changing it.
 2. **Verify API.** Query Apple documentation for the exact API and check the deployment target. Read the relevant reference file from the Apple skill (`~/.agents/skills/<skill>/references/`) when the skill points to one.
-3. **Implement the smallest native change.** Prefer deleting custom code in favor of a system component over adding more custom code. Follow `swiftui-specialist` for state, environment, `ForEach` identity, and animation choices.
-4. **Build with Xcode.** Use `mcp__xcode__BuildProject` and `mcp__xcode__GetBuildLog` for failures. If the Xcode MCP tools are absent from your tool list, say so and use the documented `xcodebuild` fallback in `dsh-remote-ios`; never claim Xcode MCP was used when it was not.
-5. **Test.** Run `mcp__xcode__RunAllTests` (or `RunSomeTests` while iterating) and require zero failures. Tests use Swift Testing (`import Testing`, `@Test`, `#expect`).
-6. **See the UI change.** For any visible change, use `mcp__xcode__RenderPreview` or run on the simulator and inspect the screenshot with `read_image`. A successful build is not visual proof.
-7. **Report evidence.** Final message: what changed, files, build result, test result/count, what was visually checked, and anything not verified. Never say "done", "all good", or "tested" without command output.
+3. **For a bug, write the failing test first.** Run it, see it fail for the reason the user reported, then fix the code and see it pass. Show both results. If the logic sits in a view or a system callback, move the decision into a small pure function and test that, as `ChatActivityLifecycle` in `LiveActivities.swift` does. If a test is truly impossible, such as for pure layout, say why and show before and after screenshots instead.
+4. **Implement the smallest native change.** Prefer deleting custom code in favor of a system component over adding more custom code. Follow `swiftui-specialist` for state, environment, `ForEach` identity, and animation choices.
+5. **Build.** Use `scripts/ios.sh build`, or `mcp__xcode__BuildProject` with `mcp__xcode__GetBuildLog` for failures. The lock cannot see builds inside Xcode: before an MCP build or test, check `pgrep -x xcodebuild` and that `GetBuildLog` reports no build in progress. Never claim Xcode MCP was used when it was not.
+6. **Test.** Run `scripts/ios.sh test` or `mcp__xcode__RunAllTests` (or a filter while iterating) and require zero failures. Xcode counts every argument of a parameterized test and the script counts functions, so its total is lower for the same suite. Tests use Swift Testing (`import Testing`, `@Test`, `#expect`).
+7. **See the UI change.** For any visible change, render the matching preview in `ScreenPreviews.swift` with `mcp__xcode__RenderPreview`, or run on the simulator, and inspect the screenshot with `read_image`. A successful build is not visual proof.
+8. **Report evidence.** Final message: what changed, files, build result, test result/count, what was visually checked, and anything not verified. Never say "done", "all good", or "tested" without command output.
 
 ## Known regressions not to reintroduce
 
