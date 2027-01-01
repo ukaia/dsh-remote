@@ -23,7 +23,6 @@ struct PluginsView: View {
     @State private var isInstalling = false
     @State private var notice: String?
     @State private var disconnecting: PluginBundle?
-    @State private var rail: CGFloat = 0
     private static let bridge = "dsh-remote-bridge"
 
     private struct Key: Equatable { var local: Int; var remote: Int; var connection: ObjectIdentifier? }
@@ -43,12 +42,7 @@ struct PluginsView: View {
             }
             .listCanvas()
         }
-        .railAction("Install Plug-in", systemImage: "plus", isDisabled: !session.isOnline, rail: $rail) { isInstalling = true }
-        .toolbar {
-            if rail == 0 {
-                ToolbarItem(placement: .topBarTrailing) { Button("Install Plug-in", systemImage: "plus") { isInstalling = true }.disabled(!session.isOnline) }
-            }
-        }
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Install Plug-in", systemImage: "plus") { isInstalling = true }.disabled(!session.isOnline) } }
         .sheet(isPresented: $isInstalling) { InstallPluginView { notice = $0; revision += 1 } }
         .alert("Plug-in changed", isPresented: Binding { notice != nil } set: { if !$0 { notice = nil } }) { Button("OK") {} } message: { Text(notice ?? "") }
         .confirmationDialog("Turn off the iPhone Remote plug-in?", isPresented: Binding { disconnecting != nil } set: { if !$0 { disconnecting = nil } }, titleVisibility: .visible, presenting: disconnecting) { bundle in

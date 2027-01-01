@@ -17,25 +17,6 @@ enum ToolbarImage {
         }
         .renderingMode(.original)
     }
-
-    /// A short thread of steps, one done and one to do, with a dot while something works.
-    static func activity(isWorking: Bool) -> Image {
-        let image = Image(size: CGSize(width: 27, height: 27)) { context in
-            // Drawn on a 24 point grid, sized to sit level with the symbols beside it.
-            context.scaleBy(x: 1.125, y: 1.125)
-            let ink = GraphicsContext.Shading.color(Theme.label)
-            let stroke = StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round)
-            var marks = Path()
-            marks.addLines([CGPoint(x: 3.5, y: 7), CGPoint(x: 6.5, y: 10), CGPoint(x: 11.5, y: 4)])
-            marks.addEllipse(in: CGRect(x: 3.5, y: 14, width: 7, height: 7))
-            marks.move(to: CGPoint(x: 14.5, y: 17.5))
-            marks.addLine(to: CGPoint(x: 20.5, y: 17.5))
-            context.stroke(marks, with: ink, style: stroke)
-            if isWorking { context.fill(Path(ellipseIn: CGRect(x: 14, y: 2.5, width: 8.5, height: 8.5)), with: .color(Theme.link)) }
-        }
-        // As a template it follows the button's tint and dims with it; the dot needs its own color.
-        return image.renderingMode(isWorking ? .original : .template)
-    }
 }
 
 /// What DSH reports about a chat's use of its model.

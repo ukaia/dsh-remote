@@ -6,7 +6,6 @@ struct ServersView: View {
     @State private var runner = ActionRunner()
     @State private var isAdding = false
     @State private var removing: Server?
-    @State private var rail: CGFloat = 0
 
     struct Server: Identifiable, Hashable {
         var id: String { name }
@@ -41,12 +40,7 @@ struct ServersView: View {
         .overlay {
             if servers == nil { ProgressView() } else if servers?.isEmpty == true { ContentUnavailableView("No MCP servers", systemImage: SettingsPage.servers.symbol, description: Text("Servers give DSH extra tools.")) }
         }
-        .railAction("Add Server", systemImage: "plus", isDisabled: !session.isOnline, rail: $rail) { isAdding = true }
-        .toolbar {
-            if rail == 0 {
-                ToolbarItem(placement: .topBarTrailing) { Button("Add Server", systemImage: "plus") { isAdding = true }.disabled(!session.isOnline) }
-            }
-        }
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Add Server", systemImage: "plus") { isAdding = true }.disabled(!session.isOnline) } }
         .sheet(isPresented: $isAdding) { AddServerView() }
         .confirmationDialog("Remove \(removing?.name ?? "")?", isPresented: Binding { removing != nil } set: { if !$0 { removing = nil } }, titleVisibility: .visible, presenting: removing) { server in
             Button("Remove Server", role: .destructive) {
