@@ -1,7 +1,7 @@
 /** Durable bridge identity and paired devices, readable only by the current user. */
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { createTlsIdentity, fingerprint, type TlsIdentity } from './x509.ts'
@@ -112,23 +112,33 @@ export class BridgeStore {
 }
 
 /**
- * chmod does not set NTFS ACLs. Restrict the state folder and any state files already in it
- * to the current user with Windows' own icacls, so new files inherit the same private ACL.
+ * chmod does not set NTFS ACLs. Disable inheritance, remove explicit entries too, and leave
+ * exactly the current user, so new files inherit the same private ACL.
  */
 function restrictWindowsAcl(directory: string): void {
-  const systemRoot = process.env.SystemRoot ?? 'C:\\Windows'
-  const icacls = join(systemRoot, 'System32', 'icacls.exe')
-  const whoami = join(systemRoot, 'System32', 'whoami.exe')
-  let user: string
-  const restrict = (target: string, inheritance: string): void => {
-    execFileSync(icacls, [target, '/inheritance:r', '/grant:r', `${user}:${inheritance}`, '/Q'], { stdio: 'ignore', windowsHide: true })
-  }
+  const powershell = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+  const script = [
+    '$current = [System.Security.Principal.WindowsIdentity]::GetCurrent().User',
+    '$directory = $env:DSH_REMOTE_STATE_DIR',
+    '$acl = [IO.Directory]::GetAccessControl($directory)',
+    '$acl.SetAccessRuleProtection($true, $false)',
+    'foreach ($existing in @($acl.Access)) { $acl.RemoveAccessRuleAll($existing) }',
+    "$rule = [System.Security.AccessControl.FileSystemAccessRule]::new($current, 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow')",
+    '$acl.SetAccessRule($rule)',
+    '[IO.Directory]::SetAccessControl($directory, $acl)',
+    'foreach ($file in [IO.Directory]::GetFiles($directory)) {',
+    '$fileAcl = [IO.File]::GetAccessControl($file)',
+    '$fileAcl.SetAccessRuleProtection($true, $false)',
+    'foreach ($existing in @($fileAcl.Access)) { $fileAcl.RemoveAccessRuleAll($existing) }',
+    "$fileRule = [System.Security.AccessControl.FileSystemAccessRule]::new($current, 'FullControl', 'Allow')",
+    '$fileAcl.SetAccessRule($fileRule)',
+    '[IO.File]::SetAccessControl($file, $fileAcl)',
+    '}',
+  ].join('; ')
   try {
-    user = execFileSync(whoami, [], { encoding: 'utf8', windowsHide: true }).trim()
-    restrict(directory, '(OI)(CI)F')
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
-      if (entry.isFile()) restrict(join(directory, entry.name), 'F')
-    }
+    execFileSync(powershell, ['-NoProfile', '-NonInteractive', '-Command', script], {
+      env: { ...process.env, DSH_REMOTE_STATE_DIR: directory }, stdio: 'ignore', windowsHide: true,
+    })
   } catch (error) {
     throw new Error(`remote-bridge: cannot restrict access to ${directory}`, { cause: error })
   }
