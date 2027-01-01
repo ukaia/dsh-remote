@@ -96,6 +96,7 @@ private struct Composer: View {
         } label: {
             Label("Add", systemImage: "plus").labelStyle(.iconOnly).font(.body).foregroundStyle(Theme.label).frame(width: 36, height: 36).background(Theme.inset, in: .circle)
         }
+        .foregroundStyle(.primary)
     }
 
     private var modelTitle: String {

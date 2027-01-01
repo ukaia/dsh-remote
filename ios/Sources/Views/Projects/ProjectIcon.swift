@@ -39,7 +39,7 @@ struct ProjectIcon: View {
         let look = saved.flatMap { try? JSONDecoder().decode(ProjectLook.self, from: $0) } ?? .standard(for: projectID)
         Group {
             if isCircled {
-                Image(systemName: look.symbol).font(.footnote.weight(.semibold)).frame(width: size, height: size).background(look.color.opacity(0.18), in: .circle)
+                Image(systemName: look.symbol).font(.footnote.weight(.semibold)).frame(width: size, height: size)
             } else {
                 Image(systemName: look.symbol)
             }

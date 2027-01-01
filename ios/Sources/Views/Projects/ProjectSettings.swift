@@ -51,7 +51,7 @@ private struct ProjectBadge: View {
     @ScaledMetric(relativeTo: .title) private var size = 76
 
     var body: some View {
-        ProjectIcon(projectID: projectID).font(.largeTitle).frame(width: size, height: size).background(Theme.selection, in: .circle)
+        ProjectIcon(projectID: projectID).font(.largeTitle).frame(width: size, height: size)
     }
 }
 
