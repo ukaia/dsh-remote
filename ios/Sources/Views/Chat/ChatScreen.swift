@@ -1,3 +1,4 @@
+import QuickLook
 import SwiftUI
 
 struct ChatScreen: View {
@@ -32,11 +33,16 @@ struct ChatScreen: View {
             .background(Theme.base)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
+            // Beside the list its row is highlighted already, and the home screen has no title.
+            .toolbar(removing: hidesTitle ? .title : nil)
             .toolbar {
-                ToolbarItem(placement: .principal) { ChatTitle(title: title, project: project, isHidden: isSplit || router.isHome) }
+                if let project {
+                    ToolbarItem(placement: .principal) { ProjectTitleButton(projectID: project.id, title: project.title, subtitle: title) }
+                } else if !hidesTitle {
+                    ToolbarItem(placement: .principal) { ChatTitle(title: title) }
+                }
                 ChatToolbar(chat: chat, runner: runner, isInProject: project != nil)
             }
-            .listButton(isShown: router.isHome)
             .inspector(isPresented: showsActivity(beside: true)) {
                 // A hidden panel would still add its close button to the chat's bar.
                 Group { if router.isShowingActivity, isSplit { ActivityPanel(chat: chat, project: project) } }
@@ -57,47 +63,48 @@ struct ChatScreen: View {
     }
 
     private var title: String { chat.summary?.displayTitle ?? String(localized: "New chat") }
+    private var hidesTitle: Bool { project == nil && (isSplit || router.isHome) }
     private var project: Project? {
         if let id = chat.chatID, let project = session.project(containing: id) { return project }
         return session.projects.first { $0.id == chat.projectID }
     }
 }
 
-/// A chat in a project floats under the project's icon and name. Any other chat has no
-/// title of its own beside the list, where its row is highlighted already.
+/// The title of a chat outside any project. It leads nowhere, so it is not a button.
 private struct ChatTitle: View {
     let title: String
-    let project: Project?
-    let isHidden: Bool
-    @Environment(Router.self) private var router
 
     var body: some View {
-        if let project {
-            Button { router.settingsProject = project.id } label: { TitlePill(title: project.title, subtitle: title, projectID: project.id) }
-                .buttonStyle(.plain).accessibilityHint("Shows this project's settings")
-        } else if !isHidden { TitlePill(title: title) } else { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) }
+        Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.label).lineLimit(1)
+            .padding(.horizontal, 16).frame(minHeight: 44)
+            .frame(maxWidth: 300).fixedSize(horizontal: true, vertical: false)
+            .glassEffect(.regular, in: .capsule)
+            .dynamicTypeSize(...DynamicTypeSize.xLarge).accessibilityAddTraits(.isHeader)
     }
 }
 
-struct TitlePill: View {
+/// A project's icon and name, and the chat's title under it. Opens the project's settings.
+struct ProjectTitleButton: View {
+    let projectID: String
     let title: String
     var subtitle: String?
-    var projectID: String?
+    @Environment(Router.self) private var router
 
     var body: some View {
-        HStack(spacing: 8) {
-            if let projectID { ProjectIcon(projectID: projectID, isCircled: true) }
-            VStack(alignment: .leading, spacing: 0) {
-                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.label)
-                if let subtitle { Text(subtitle).font(.caption).foregroundStyle(.secondary) }
+        Button { router.settingsProject = projectID } label: {
+            HStack(spacing: 8) {
+                ProjectIcon(projectID: projectID, isCircled: true)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.label)
+                    if let subtitle { Text(subtitle).font(.caption).foregroundStyle(.secondary) }
+                }
+                .lineLimit(1)
             }
-            .lineLimit(1)
+            .frame(maxWidth: 260).fixedSize(horizontal: true, vertical: false)
         }
-        .padding(.leading, projectID == nil ? 16 : 8).padding(.trailing, 16).frame(minHeight: 44)
-        .frame(maxWidth: 300).fixedSize(horizontal: true, vertical: false)
-        .glassEffect(.regular, in: .capsule)
+        .buttonStyle(.glass).buttonBorderShape(.capsule)
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
-        .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
+        .accessibilityAddTraits(.isHeader).accessibilityHint("Shows this project's settings")
     }
 }
 
@@ -116,6 +123,11 @@ struct TranscriptView: View {
     @State private var isFollowing = true
     /// Set once the chat has settled at its end.
     @State private var hasOpened = false
+    @State private var viewport = Viewport()
+
+    /// The room between the bars. The keyboard and the composer change the bottom inset.
+    struct Viewport: Equatable { var height: CGFloat = 0; var bottom: CGFloat = 0 }
+    private struct Spot: Equatable { var offset: CGFloat; var contentHeight: CGFloat; var isNearEnd: Bool }
 
     private static func isAtEnd(_ geometry: ScrollGeometry, within distance: CGFloat = 60) -> Bool {
         // The container size already leaves out the bars and the composer.
@@ -143,8 +155,7 @@ struct TranscriptView: View {
     /// Scrolls to the newest row itself, so the lazy stack measures and shows it. A sentinel
     /// after the stack can sit in space that was only guessed for rows not drawn yet.
     private func scrollToEnd(_ proxy: ScrollViewProxy) {
-        let target = chat.outgoing.last?.id ?? chat.live.last?.id ?? chat.items.last?.id ?? Self.end
-        proxy.scrollTo(target, anchor: .bottom)
+        proxy.scrollTo(chat.newestRow ?? Self.end, anchor: .bottom)
     }
 
     var body: some View {
@@ -159,6 +170,7 @@ struct TranscriptView: View {
                     ForEach(chat.items) { item in ChatItemView(item: item, chat: chat, runner: runner, endsTurn: ends.contains(item.id)) }
                     LiveTail(chat: chat, runner: runner)
                 }
+                .scrollTargetLayout()
                 .contentColors()
                 .padding(.horizontal, 16).padding(.vertical, 12)
                 .frame(maxWidth: 780).frame(maxWidth: .infinity)
@@ -177,9 +189,23 @@ struct TranscriptView: View {
             .scrollEdgeEffectStyle(.soft, for: .all)
             .scrollDismissesKeyboard(.interactively)
             .onScrollGeometryChange(for: Bool.self, of: { Self.isAtEnd($0) }) { _, atBottom in isAtBottom = atBottom }
-            // A tap on the status bar leaves the end without a drag or a scroll phase.
-            .onScrollGeometryChange(for: Bool.self, of: { Self.isAtEnd($0, within: $0.containerSize.height) }) { _, isNear in
-                if !isNear, hasOpened { isFollowing = false }
+            // A tap on the status bar leaves the end without a drag or a scroll phase. Only a
+            // move up counts: the keyboard, and lazy rows being measured, also put the end
+            // further away, and the chat must keep following then.
+            .onScrollGeometryChange(for: Spot.self, of: {
+                Spot(offset: $0.contentOffset.y, contentHeight: $0.contentSize.height,
+                      isNearEnd: Self.isAtEnd($0, within: $0.containerSize.height + $0.contentInsets.top + $0.contentInsets.bottom))
+            }) { old, new in
+                if hasOpened, old.isNearEnd, !new.isNearEnd, new.offset < old.offset, new.contentHeight == old.contentHeight { isFollowing = false }
+            }
+            .onScrollGeometryChange(for: Viewport.self, of: { Viewport(height: $0.containerSize.height, bottom: $0.contentInsets.bottom) }) { viewport = $1 }
+            .background { EndFollower(chat: chat, viewport: viewport, isFollowing: isFollowing) { scrollToEnd(proxy) } }
+            // The end of a lazy stack is a guess until its last row is drawn. When the guess
+            // is too long, its end is empty space and the whole chat looks blank.
+            .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.001) { rows in
+                guard rows.isEmpty, isAtBottom, hasOpened, !chat.items.isEmpty else { return }
+                isFollowing = true
+                scrollToEnd(proxy)
             }
             .onScrollPhaseChange { old, new, context in
                 if new == .interacting { isFollowing = false }
@@ -197,6 +223,7 @@ struct TranscriptView: View {
             }
             .animation(.snappy, value: isFollowing)
             .overlay { EmptyTranscript(chat: chat) }
+            .quickLookPreview(Bindable(chat).openedImage)
             // Opens at the end: once the messages are there, scroll to the last row itself.
             // Anchoring the first layout to the bottom guessed wrong when rows were tall,
             // and scrolled past the real rows into empty space; reaching for the last row
@@ -226,8 +253,27 @@ struct TranscriptView: View {
             .onChange(of: chat.outgoing.count) { old, new in
                 guard new > old else { return }
                 isFollowing = true
-                if !isAtBottom { scrollToEnd(proxy) }
+                scrollToEnd(proxy)
             }
+        }
+    }
+}
+
+/// Keeps the newest row in view while the chat is followed. A scroll view stays with the row
+/// it last scrolled to, so without this the reply runs on below the message before it.
+/// Apart from the transcript, so streaming does not redraw every row.
+private struct EndFollower: View {
+    let chat: ChatModel
+    let viewport: TranscriptView.Viewport
+    let isFollowing: Bool
+    let scrollToEnd: () -> Void
+
+    /// Follows what the chat holds and never its measured height, which scrolling changes again.
+    private struct Key: Equatable { var newest: String?; var live: [ChatItem]; var isRunning: Bool; var viewport: TranscriptView.Viewport }
+
+    var body: some View {
+        Color.clear.onChange(of: Key(newest: chat.newestRow, live: chat.live, isRunning: chat.isRunning, viewport: viewport)) {
+            if isFollowing { scrollToEnd() }
         }
     }
 }
@@ -318,7 +364,7 @@ private struct LiveTail: View {
         ForEach(chat.outgoing) { item in ChatItemView(item: item, chat: chat, runner: runner).opacity(0.6) }
         ForEach(chat.live) { item in ChatItemView(item: item, chat: chat, runner: runner) }
         if chat.isRunning, chat.live.isEmpty {
-            WorkingIndicator().id("working")
+            WorkingIndicator().id(ChatModel.workingRow)
         }
     }
 }
@@ -355,13 +401,18 @@ private struct ChatToolbar: ToolbarContent {
             } else if chat.chatID != nil {
                 Button("Computers", systemImage: session.isOnline ? "desktopcomputer" : "desktopcomputer.trianglebadge.exclamationmark") { sheet = .macs }
             }
-            Menu("More", systemImage: "ellipsis") {
+            Menu {
                 if let id = chat.chatID { actions(id) } else {
                     Picker("Agent", selection: Binding { chat.draftPreset ?? session.defaultPreset ?? "" } set: { chat.draftPreset = $0 }) {
-                        ForEach(session.agentPresets) { Text($0.name).tag($0.id) }
+                        ForEach(session.agentPresets) { Label($0.name, systemImage: Self.symbol(preset: $0.id)).tag($0.id) }
                     }
                 }
+            } label: {
+                // Before the chat starts, the menu only chooses its agent, so it shows which one.
+                if chat.chatID != nil { Label("More", systemImage: "ellipsis") } else { Label("Agent", systemImage: Self.symbol(preset: preset?.id)) }
             }
+            .accessibilityValue(chat.chatID == nil ? preset?.name ?? "" : "")
+            .disabled(chat.chatID == nil && session.agentPresets.isEmpty)
             .sheet(item: $sheet) { sheet in ChatSheetView(sheet: sheet, chat: chat) }
             .alert("Rename Chat", isPresented: $isRenaming) {
                 TextField("Title", text: $title)
@@ -370,6 +421,24 @@ private struct ChatToolbar: ToolbarContent {
             }
         }
         SectionToolbar(isShown: chat.chatID == nil)
+    }
+
+    /// The agent a new chat starts with.
+    private var preset: NamedOption? {
+        let id = chat.draftPreset ?? session.defaultPreset
+        return session.agentPresets.first { $0.id == id }
+    }
+
+    /// DSH's own agents by what they do; one somebody made gets a general symbol.
+    private static func symbol(preset id: String?) -> String {
+        switch id {
+        case "standard": "wrench.and.screwdriver"
+        case "chat": "bubble.left"
+        case "ptc": "chevron.left.forwardslash.chevron.right"
+        case "minimal": "leaf"
+        case "cordis": "puzzlepiece.extension"
+        default: "sparkles"
+        }
     }
 
     @ViewBuilder private func actions(_ id: String) -> some View {
@@ -438,7 +507,7 @@ private struct ChatSheetView: View {
                 Group {
                     switch sheet {
                     case .files:
-                        if let id = chat.chatID, let directory = chat.directory { FileListView(scopeID: id, path: directory, title: RemotePath.lastComponent(of: directory, platform: session.platform)) }
+                        if let id = chat.chatID, let directory = chat.directory { FileListView(scopeID: id, path: directory, title: RemotePath.lastComponent(of: directory, platform: session.platform)).fileDestinations() }
                     case .terminal: if let id = chat.chatID { TerminalScreen(chatID: id) }
                     case .outline: OutlineView(chat: chat)
                     default: ChatDetailsView(chat: chat)

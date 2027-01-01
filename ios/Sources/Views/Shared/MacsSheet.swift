@@ -59,7 +59,7 @@ private struct MacRow: View {
                     if !session.isOnline { Button("Try Again", systemImage: "arrow.clockwise") { session.reconnect() } }
                     Button("Pair Again", systemImage: "qrcode.viewfinder") { isPairing = true }
                 }
-                .labelStyle(.iconOnly).buttonStyle(.plain).frame(width: 36, height: 36).contentShape(.rect)
+                .labelStyle(.iconOnly).buttonStyle(.plain).frame(width: 44, height: 44).contentShape(.rect)
             }
             switch session.status {
             case .offline(let message):

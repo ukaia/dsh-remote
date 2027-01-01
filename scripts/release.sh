@@ -49,7 +49,9 @@ printf '%s' '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><k
 printf '<string>%s.%s</string><string>%s.%s.push</string>' "$TEAM" "$APP" "$TEAM" "$APP" >> "$WORK/app.entitlements"
 printf '%s' '</array></dict></plist>' >> "$WORK/app.entitlements"
 APP_PATH="$WORK/DSHRemote.xcarchive/Products/Applications/DSH Remote.app"
-codesign -f -s - --entitlements "$WORK/ext.entitlements" "$APP_PATH/PlugIns/DSHRemoteNotifications.appex"
+for EXT in DSHRemoteNotifications DSHRemoteLiveActivities; do
+    codesign -f -s - --entitlements "$WORK/ext.entitlements" "$APP_PATH/PlugIns/$EXT.appex"
+done
 codesign -f -s - --entitlements "$WORK/app.entitlements" "$APP_PATH"
 
 if [[ "${1:-}" == "--upload" ]]; then
@@ -87,7 +89,7 @@ PLIST
     sed "s/$ASC_KEY_ID/<key>/g" "$WORK/export.log" | grep -E 'error:|EXPORT|Upload succeeded' || true
 fi
 
-# The public sideload package has no relay URL and no notification extension.
+# The public sideload package has no relay URL and no extensions, which only work with pushes.
 UNSIGNED="$WORK/unsigned"
 mkdir -p "$UNSIGNED/Payload"
 xcodebuild archive -project DSHRemote.xcodeproj -scheme DSHRemote \

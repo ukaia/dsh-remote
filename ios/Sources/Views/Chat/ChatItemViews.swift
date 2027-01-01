@@ -311,27 +311,39 @@ private struct NoticeView: View {
     }
 }
 
-/// An image kept on the Mac, loaded when it scrolls into view.
+/// An image kept on the Mac, loaded when it scrolls into view. A tap opens it in Quick Look.
 struct RemoteImage: View {
     let image: ChatImage
     let chat: ChatModel
-    @State private var picture: UIImage?
+    @State private var loaded: Loaded?
     @State private var failed = false
-    private static let cache = NSCache<NSString, UIImage>()
+    private static let cache = NSCache<NSString, Loaded>()
+
+    /// The picture to draw, and the original to open.
+    private final class Loaded {
+        let picture: UIImage
+        let data: Data
+        init(picture: UIImage, data: Data) { self.picture = picture; self.data = data }
+    }
 
     var body: some View {
-        RoundedRectangle(cornerRadius: Theme.Radius.medium).fill(Theme.inset)
-            .aspectRatio(image.aspectRatio, contentMode: .fit)
-            .overlay {
-                if let picture { Image(uiImage: picture).resizable().scaledToFit() } else if failed { Image(systemName: "photo.badge.exclamationmark").foregroundStyle(.secondary) } else { ProgressView() }
-            }
-            .clipShape(.rect(cornerRadius: Theme.Radius.medium))
-            .accessibilityLabel(image.name ?? String(localized: "Image"))
-            .task(id: image.id) {
-                if let cached = Self.cache.object(forKey: image.id as NSString) { picture = cached; return }
-                guard let data = try? await chat.image(image), let decoded = await UIImage(data: data)?.byPreparingForDisplay() else { failed = !Task.isCancelled; return }
-                Self.cache.setObject(decoded, forKey: image.id as NSString)
-                picture = decoded
-            }
+        Button { if let loaded { chat.openedImage = try? ImageFile.write(loaded.data, name: image.name) } } label: {
+            RoundedRectangle(cornerRadius: Theme.Radius.medium).fill(Theme.inset)
+                .aspectRatio(image.aspectRatio, contentMode: .fit)
+                .overlay {
+                    if let loaded { Image(uiImage: loaded.picture).resizable().scaledToFit() } else if failed { Image(systemName: "photo.badge.exclamationmark").foregroundStyle(.secondary) } else { ProgressView() }
+                }
+                .clipShape(.rect(cornerRadius: Theme.Radius.medium))
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain).disabled(loaded == nil)
+        .accessibilityLabel(image.name ?? String(localized: "Image")).accessibilityHint("Opens the image full screen")
+        .task(id: image.id) {
+            if let cached = Self.cache.object(forKey: image.id as NSString) { loaded = cached; return }
+            guard let data = try? await chat.image(image), let decoded = await UIImage(data: data)?.byPreparingForDisplay() else { failed = !Task.isCancelled; return }
+            let result = Loaded(picture: decoded, data: data)
+            Self.cache.setObject(result, forKey: image.id as NSString)
+            loaded = result
+        }
     }
 }

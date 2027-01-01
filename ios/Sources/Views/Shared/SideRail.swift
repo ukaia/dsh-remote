@@ -1,14 +1,8 @@
 import SwiftUI
 
 extension EnvironmentValues {
-    /// Width of the strip beside the page that holds the clock on a closed iPhone Duo.
-    /// Zero where there is no such strip.
-    @Entry var sideRail: CGFloat = 0
-}
-
-extension View {
-    /// The way back to the list from a screen the app can open on.
-    func listButton(isShown: Bool = true) -> some View { modifier(ListButton(isShown: isShown)) }
+    /// The system puts toolbars in the strip beside the page, as on a closed iPhone Duo.
+    @Entry var hasVerticalBar = false
 }
 
 /// The closed-Duo list's upper status controls use native toolbar placement.
@@ -28,15 +22,7 @@ private struct NeedsAttentionButton: View {
         Button { isShowingAttention = true } label: {
             Label("Needs Attention", systemImage: "bell").labelStyle(.iconOnly)
         }
-        .overlay(alignment: .topTrailing) {
-            if !session.requests.isEmpty {
-                Text(session.requests.count > 99 ? "99+" : "\(session.requests.count)")
-                    .font(.caption2.weight(.bold).monospacedDigit()).foregroundStyle(Theme.onFill)
-                    .padding(.horizontal, session.requests.count > 9 ? 4 : 0).frame(minWidth: 18, minHeight: 18)
-                    .background(Theme.danger, in: .capsule).offset(x: 6, y: -6)
-                    .accessibilityHidden(true)
-            }
-        }
+        .badge(session.requests.count)
         .accessibilityValue(session.requests.isEmpty ? Text(verbatim: "") : Text("\(session.requests.count) waiting"))
         .sheet(isPresented: $isShowingAttention) { NeedsAttentionView() }
     }
@@ -147,30 +133,14 @@ struct WaitingRow: View {
     }
 }
 
-private struct ListButton: ViewModifier {
-    let isShown: Bool
-    @Environment(\.isSplit) private var isSplit
-    @Environment(Router.self) private var router
-
-    func body(content: Content) -> some View {
-        content
-            .navigationBarBackButtonHidden(isShown && !isSplit)
-            .toolbar {
-                if isShown, !isSplit {
-                    ToolbarItem(placement: .topBarLeading) { Button("Chats", systemImage: "line.3.horizontal") { router.place = nil } }
-                }
-            }
-    }
-}
-
 /// DSH's main sections in the same native toolbar flow as every other Duo control.
 struct SectionToolbar: ToolbarContent {
     let isShown: Bool
     @Environment(Router.self) private var router
-    @Environment(\.sideRail) private var sideRail
+    @Environment(\.hasVerticalBar) private var hasVerticalBar
 
     var body: some ToolbarContent {
-        if isShown && sideRail > 0 {
+        if isShown && hasVerticalBar {
             ToolbarSpacer(.fixed, placement: .topBarTrailing)
             ToolbarItemGroup(placement: .topBarTrailing) {
                 SectionButton(title: "New Chat", symbol: "bubble.left.and.bubble.right", isOpen: isChat) { router.goHome() }

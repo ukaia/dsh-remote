@@ -12,7 +12,7 @@ import { createVersionCheck } from './dsh.ts'
 import { HostError, type HostGateway } from './host.ts'
 import { computerNoun } from './platform.ts'
 import { ProviderAccounts } from './provider-account.ts'
-import { chatOf, deliver, pushTarget, type Alert } from './push.ts'
+import { activityChat, activityTarget, chatOf, deliver, deliverActivity, pushTarget, registerActivity, unregisterActivity, type ActivityEvent, type Alert } from './push.ts'
 import { PhoneSession, sameSecret, type AskingDevice } from './session.ts'
 import type { BridgeStore } from './store.ts'
 
@@ -35,6 +35,11 @@ export interface BridgeOptions {
   readonly platform?: NodeJS.Platform
   /** Account lookups; tests may inject one with a scripted network. */
   readonly accounts?: ProviderAccounts
+  /** Activity delivery network and clock; tests may inject scripted ones. */
+  readonly post?: typeof fetch
+  readonly now?: () => number
+  /** Backoff delays for terminal-state retries after transient failures. */
+  readonly activityRetryDelays?: readonly number[]
 }
 
 interface Invitation {
@@ -128,7 +133,7 @@ export class BridgeServer {
       fingerprint: this.store.fingerprint,
       invited: this.currentInvitation() !== undefined,
       requests: this.requests(),
-      devices: this.store.list().map(({ publicKey: _key, push: _push, ...device }) => ({ ...device, online: online.has(device.id) })),
+      devices: this.store.list().map(({ publicKey: _key, push: _push, activity: _activity, ...device }) => ({ ...device, online: online.has(device.id) })),
     }
   }
 
@@ -178,6 +183,37 @@ export class BridgeServer {
     // A helper finishing is part of its chat's work; only the chat itself is announced.
     if (chat.isSubagent && alert.kind !== 'input') return
     await deliver(this.store, chat.title, { ...alert, session: chat.id, ...(chat.folder !== undefined && { folder: chat.folder }) })
+  }
+
+  /** Send one Live Activity state change to the phones showing this chat. */
+  async activity(event: ActivityEvent): Promise<void> {
+    await deliverActivity(this.store, event, this.options.post ?? fetch, this.options.now ?? Date.now, this.options.activityRetryDelays)
+  }
+
+  /** Remember or forget one phone's Live Activity token for a chat. */
+  private activityCall(deviceId: string, args: Record<string, unknown>): { on: boolean } {
+    const target = activityTarget(args)
+    if (target !== undefined) {
+      registerActivity(this.store, deviceId, target, this.options.post ?? fetch, this.options.now ?? Date.now,
+        () => chatOf(this.gateway, target.chat).then(chat => chat.title), this.options.activityRetryDelays)
+      const saved = this.store.get(deviceId)?.activity?.some(entry =>
+        entry.chat === target.chat && entry.address === target.address && entry.startedAt === target.startedAt && entry.activity === target.activity)
+      return { on: saved === true }
+    }
+    const chat = activityChat(args.chat)
+    if (chat === undefined) return { on: false }
+    if (args.startedAt === undefined && args.activity === undefined) {
+      unregisterActivity(this.store, deviceId, chat)
+      return { on: false }
+    }
+    const startedAt = typeof args.startedAt === 'number' && Number.isSafeInteger(args.startedAt) && args.startedAt > 0 ? args.startedAt : undefined
+    const activity = args.activity === undefined ? undefined : activityChat(args.activity)
+    if ((args.startedAt !== undefined && startedAt === undefined) || (args.activity !== undefined && activity === undefined)) return { on: false }
+    unregisterActivity(this.store, deviceId, chat, {
+      ...(startedAt !== undefined && { startedAt }),
+      ...(activity !== undefined && { activity }),
+    })
+    return { on: false }
   }
 
   private hold(session: PhoneSession, device: AskingDevice): boolean {
@@ -319,6 +355,9 @@ export class BridgeServer {
       case 'bridge/push': {
         this.store.setPush(deviceId, pushTarget(args))
         return { on: this.store.get(deviceId)?.push !== undefined }
+      }
+      case 'bridge/activity': {
+        return this.activityCall(deviceId, args)
       }
       default: throw new HostError({ code: 'bridge/unsupported', message: `Unknown bridge call ${endpoint}.` })
     }

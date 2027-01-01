@@ -33,7 +33,8 @@ The pictures show made-up projects.
 - Give each project its own settings: instructions (its AGENTS.md), the model and permissions for new chats, and a mute switch
 - Manage plug-ins, MCP servers, schedules, models, API keys and DSH's settings
 - Pair with several computers and switch between them
-- Get a notification when a chat needs you or a scheduled task finishes, with an excerpt when a longer reply finishes (not in sideloaded copies)
+- Get a notification when a chat needs you or a scheduled task finishes, approve or deny a tool from its notification after unlocking, and see an excerpt when a longer reply finishes (not in sideloaded copies)
+- Follow a running chat on the Lock Screen and Dynamic Island, with working, waiting, finished and failed states (not in sideloaded copies)
 - Back up your list of computers to iCloud, if you want to, and approve new devices without a code
 - See whether the computer's DSH is up to date
 - Adapts to iPhone, iPad and iPhone Duo
@@ -42,10 +43,10 @@ The pictures show made-up projects.
 
 ### 1. The plug-in, on your Mac or Windows PC
 
-Download `dsh-remote-bridge-1.1.0.tgz` from the latest release, then:
+Download `dsh-remote-bridge-1.2.0.tgz` from the latest release, then:
 
 ```sh
-dsh plugin --profile desktop add ./dsh-remote-bridge-1.1.0.tgz
+dsh plugin --profile desktop add ./dsh-remote-bridge-1.2.0.tgz
 ```
 
 DSH picks it up while running. If **Settings > iPhone Remote** does not appear,
@@ -94,9 +95,10 @@ The wire format is in [docs/PROTOCOL.md](docs/PROTOCOL.md).
 The app collects no data. Chats, keys and settings go between your device and
 the host computer, and nowhere else, with two optional exceptions:
 
-- **Notifications** pass through a small [relay](relay/) and Apple. The host computer
-  encrypts each one with a key only your device has, so neither can read it. The
-  relay keeps no logs and no list of devices.
+- **Notifications and Live Activities** pass through a small [relay](relay/) and Apple.
+  The host computer encrypts their content with a key only your device has, so neither
+  can read it. They see delivery, timing and lifecycle metadata, not chat titles or
+  activity status. The relay keeps no logs and no list of devices.
 - **iCloud backup** puts each computer's name, addresses and certificate fingerprint
   in your iCloud Keychain, never a key. A new device still needs your approval.
 
@@ -105,8 +107,8 @@ for the newest version number for its platform when one is available.
 
 ## Limits
 
-- Sideloaded copies get no notifications: Apple only delivers them to the signed
-  App Store and TestFlight app.
+- Sideloaded copies get no notifications or remotely updated Live Activities: Apple
+  only delivers their pushes to the signed App Store and TestFlight app.
 - Signing in to a DeepSeek account ends in a browser on the host computer, so do that in
   DSH there. API keys can be set from the app.
 - Operating-system permission prompts have to be answered at the host computer.

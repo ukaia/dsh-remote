@@ -3,17 +3,24 @@ import SwiftUI
 @main
 struct DSHRemoteApp: App {
     @UIApplicationDelegateAdaptor private var delegate: AppDelegate
-    @State private var app = AppModel()
+    @State private var app: AppModel
     @Environment(\.scenePhase) private var scenePhase
+
+    init() {
+        let app = AppModel()
+        _app = State(initialValue: app)
+        // Notification actions can arrive before the first view appears on a cold launch.
+        delegate.model = app
+    }
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environment(app)
-                .onAppear { delegate.model = app }
                 .onOpenURL { app.open($0) }
         }
-        .onChange(of: scenePhase) { _, phase in
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            LiveActivities.shared.setActive(phase == .active, sessions: app.sessions)
             if phase == .active { app.wake() }
         }
     }

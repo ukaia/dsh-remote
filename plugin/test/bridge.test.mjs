@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { createDecipheriv } from 'node:crypto'
 import { mkdtemp, readFile, stat } from 'node:fs/promises'
 import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -11,7 +12,7 @@ import { newKey, parseLink, Phone } from './phone.mjs'
 
 const directory = await mkdtemp(join(tmpdir(), 'bridge-test-'))
 await build({ stdin: { contents: "export * from './src/server.ts'; export * from './src/store.ts'; export * from './src/slim.ts'; export * from './src/dsh.ts'; export * from './src/push.ts'; export * from './src/directories.ts'; export * from './src/platform.ts'", resolveDir: '.', loader: 'ts' }, outfile: join(directory, 'b.mjs'), bundle: true, platform: 'node', format: 'esm', banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" } })
-const { BridgeServer, BridgeStore, createVersionCheck, feedVersion, isNewer, deliver, pushTarget, seal, watch, slimControl, slimFollow, slimList, updateFeed, folderLocation, folderNameAllowed, absoluteFolderPath, directoryFailureMessage, computerNoun } = await import(pathToFileURL(join(directory, 'b.mjs')).href)
+const { BridgeServer, BridgeStore, createVersionCheck, feedVersion, isNewer, deliver, deliverActivity, registerActivity, unregisterActivity, chatOf, pushTarget, activityChat, activityTarget, seal, watch, watchActivity, slimControl, slimFollow, slimList, updateFeed, folderLocation, folderNameAllowed, absoluteFolderPath, directoryFailureMessage, computerNoun } = await import(pathToFileURL(join(directory, 'b.mjs')).href)
 
 const peers = []
 let aborted = 0
@@ -39,6 +40,68 @@ after(() => server.close())
 
 const invite = () => parseLink(server.invite().url)
 const pair = async () => { const link = invite(); const key = newKey(); return { link, key, phone: await Phone.connect({ ...link, key }) } }
+const settle = async () => { for (let i = 0; i < 4; i += 1) await new Promise(resolve => setImmediate(resolve)) }
+const waitFor = async (predicate, timeout = 1_000) => {
+  const start = Date.now()
+  while (!predicate()) {
+    if (Date.now() - start > timeout) throw new Error('timed out waiting')
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
+}
+const deferred = () => {
+  let resolve
+  let reject
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej })
+  return { promise, resolve, reject }
+}
+const unseal = (text, key) => {
+  const data = Buffer.from(text, 'base64')
+  const cipher = createDecipheriv('aes-256-gcm', Buffer.from(key, 'base64'), data.subarray(0, 12))
+  cipher.setAuthTag(data.subarray(-16))
+  return Buffer.concat([cipher.update(data.subarray(12, -16)), cipher.final()]).toString()
+}
+
+/** A minimal cordis-like event bus with waterfall and emit, plus a scripted session list. */
+function activityWorld(items = []) {
+  const listeners = new Map()
+  const on = (name, listener, options) => {
+    const list = listeners.get(name) ?? []
+    if (options?.prepend) list.unshift(listener)
+    else list.push(listener)
+    listeners.set(name, list)
+  }
+  const emit = (name, ...args) => {
+    for (const listener of [...(listeners.get(name) ?? [])]) listener(...args)
+  }
+  const waterfall = (name, ...args) => {
+    const list = [...(listeners.get(name) ?? [])]
+    const inner = args.pop()
+    let index = 0
+    const dispatch = () => {
+      while (index < list.length) {
+        const listener = list[index++]
+        let called = false
+        const next = () => {
+          if (called) throw new Error('next() called multiple times')
+          called = true
+          return dispatch()
+        }
+        return listener(...args, next)
+      }
+      return inner()
+    }
+    return dispatch()
+  }
+  const gateway = {
+    openPeer: () => ({ dispose: async () => {} }),
+    async call(endpoint) {
+      if (endpoint === 'session/list') return { items }
+      throw new Error('nope')
+    },
+    failure: error => ({ code: error.code ?? 'x', message: error.message }),
+  }
+  return { ctx: { on }, gateway, emit, waterfall, listeners }
+}
 
 /** Effective DACL trustee SIDs of one NTFS path, read through .NET so it is not locale-dependent. */
 function windowsAcl(target) {
@@ -348,6 +411,113 @@ test('alerts follow what a phone asked for and arrive unreadable to the relay', 
   assert.deepEqual(alerts.map(alert => alert.kind), ['input', 'finished', 'schedule'])
 })
 
+test('a prepended approval watcher tags DSH\'s request before forwarding and gives each alert the same unique ID', async () => {
+  const world = activityWorld([])
+  const alerts = []
+  const forwarded = []
+  // A plain listener registered first stands in for DSH's own approval forwarding:
+  // only a prepended watcher runs ahead of it and can add the ID it forwards.
+  world.ctx.on('approval/request', (request, next) => {
+    forwarded.push(request)
+    return next()
+  })
+  watch(world.ctx, alert => alerts.push(alert), () => 0)
+
+  const request = { agent: { session: { id: 's1' } }, toolName: 'bash', extra: { keep: true } }
+  assert.equal(world.waterfall('approval/request', request, () => 'allowed-once'), 'allowed-once')
+  const id = request.dshRemoteApprovalId
+  assert.equal(typeof id, 'string')
+  assert.match(id, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)
+  assert.ok(Object.keys(request).includes('dshRemoteApprovalId'))
+  assert.equal(JSON.parse(JSON.stringify(request)).dshRemoteApprovalId, id)
+  assert.equal(forwarded.length, 1)
+  assert.equal(forwarded[0], request)
+  assert.equal(forwarded[0].dshRemoteApprovalId, id)
+  assert.equal(forwarded[0].toolName, 'bash')
+  assert.deepEqual(forwarded[0].extra, { keep: true })
+  assert.equal(alerts.length, 1)
+  assert.equal(alerts[0].kind, 'input')
+  assert.equal(alerts[0].approval, id)
+  assert.equal(alerts[0].body, 'Needs your approval to use bash.')
+
+  // Async and rejected outcomes reach the caller unchanged.
+  const outcome = { approved: true }
+  let release
+  const pending = world.waterfall('approval/request', { agent: { session: { id: 's1' } }, toolName: 'edit' }, () => new Promise(resolve => { release = () => resolve(outcome) }))
+  assert.ok(pending instanceof Promise)
+  release()
+  assert.equal(await pending, outcome)
+  const reason = new Error('denied')
+  await assert.rejects(world.waterfall('approval/request', { agent: { session: { id: 's1' } }, toolName: 'write' }, () => Promise.reject(reason)), error => error === reason)
+
+  // Each approval request gets a fresh ID, and its alert carries that exact ID.
+  assert.equal(forwarded.length, 3)
+  assert.equal(alerts.length, 3)
+  const ids = alerts.map(alert => alert.approval)
+  assert.equal(new Set(ids).size, 3)
+  assert.equal(new Set([...forwarded.map(entry => entry.dshRemoteApprovalId), ...ids]).size, 3)
+  for (let index = 0; index < 3; index += 1) assert.equal(alerts[index].approval, forwarded[index].dshRemoteApprovalId)
+
+  // User questions keep their request and alert untouched.
+  const question = { agent: { session: { id: 's1' } }, questions: [{ question: 'Proceed?' }] }
+  let answer
+  const asked = world.waterfall('user-questions/request', question, () => new Promise(resolve => { answer = () => resolve('yes') }))
+  answer()
+  assert.equal(await asked, 'yes')
+  assert.equal('dshRemoteApprovalId' in question, false)
+  assert.equal(alerts.length, 4)
+  assert.equal(alerts[3].kind, 'input')
+  assert.equal(alerts[3].body, 'Proceed?')
+  assert.equal('approval' in alerts[3], false)
+})
+
+test('only encrypted approval pushes add k/r; question and ordinary alerts keep the legacy schema', async () => {
+  const key = Buffer.alloc(32, 21).toString('base64')
+  const world = activityWorld([])
+  const alerts = []
+  let clock = 0
+  watch(world.ctx, alert => alerts.push(alert), () => clock)
+
+  const approvalRequest = { agent: { session: { id: 's9' } }, toolName: 'bash' }
+  assert.equal(world.waterfall('approval/request', approvalRequest, () => 'allowed-once'), 'allowed-once')
+  let release
+  const asked = world.waterfall('user-questions/request', { agent: { session: { id: 's9' } }, questions: [{ question: 'Which color?' }] }, () => new Promise(resolve => { release = () => resolve('blue') }))
+  release()
+  assert.equal(await asked, 'blue')
+  const session = { id: 's9' }
+  world.emit('session/event', session, { type: 'turn/start' })
+  clock = 60_000
+  world.emit('session/event', session, { type: 'turn/end', data: {} })
+  assert.deepEqual(alerts.map(alert => alert.kind), ['input', 'input', 'finished'])
+
+  const approvalId = approvalRequest.dshRemoteApprovalId
+  assert.equal(alerts[0].approval, approvalId)
+  assert.equal('approval' in alerts[1], false)
+  assert.equal('approval' in alerts[2], false)
+
+  const push = pushTarget({ relay: 'https://relay.example', address: '1.a', key, events: { finished: true } })
+  const sent = []
+  const store = { identity: { hostId: 'host' }, list: () => [{ id: 'a', push }], setPush: () => {} }
+  const post = async (url, init) => {
+    sent.push({ url: String(url), raw: init.body, body: JSON.parse(init.body) })
+    return new Response('')
+  }
+  await deliver(store, 'Title', alerts[0], post)
+  await deliver(store, 'Title', alerts[1], post)
+  await deliver(store, 'Title', alerts[2], post)
+
+  assert.equal(sent.length, 3)
+  assert.deepEqual(JSON.parse(unseal(sent[0].body.alert, key)), {
+    t: 'Title', b: 'Needs your approval to use bash.', c: 's9', h: 'host', k: 'approval', r: approvalId,
+  })
+  assert.deepEqual(JSON.parse(unseal(sent[1].body.alert, key)), { t: 'Title', b: 'Which color?', c: 's9', h: 'host' })
+  assert.deepEqual(JSON.parse(unseal(sent[2].body.alert, key)), { t: 'Title', b: 'Finished.', c: 's9', h: 'host' })
+  for (const entry of sent) {
+    assert.deepEqual(Object.keys(entry.body).sort(), ['address', 'alert', 'collapse'])
+    assert.ok(!entry.raw.includes(approvalId), 'approval ID must only appear inside ciphertext')
+  }
+})
+
 test('a finished alert carries the turn\'s last text answer, never its reasoning', () => {
   const listeners = {}
   const alerts = []
@@ -369,6 +539,1119 @@ test('a finished alert carries the turn\'s last text answer, never its reasoning
   clock = 120_000
   listeners['session/event'](session, { type: 'turn/end', data: {} })
   assert.equal(alerts[1].body, 'Finished.')
+})
+
+test('activity registrations accept only usable relays, tokens, chats, and start times', () => {
+  const key = Buffer.alloc(32, 9).toString('base64')
+  const good = { chat: 'chat-1', relay: 'https://relay.example', address: '1.a', key, startedAt: 1_700_000_000 }
+  assert.deepEqual(activityTarget(good), good)
+  assert.equal(activityChat('  '), undefined)
+  for (const chat of ['', '   ', 'c'.repeat(201), 7, null, undefined]) assert.equal(activityTarget({ ...good, chat }), undefined, String(chat))
+  assert.equal(activityTarget({ ...good, chat: 'c'.repeat(200) }).chat, 'c'.repeat(200))
+  for (const relay of ['http://relay.example', `https://${'r'.repeat(193)}`, 7, undefined]) assert.equal(activityTarget({ ...good, relay }), undefined, String(relay))
+  assert.equal(activityTarget({ ...good, relay: `https://${'r'.repeat(192)}` }).relay.length, 200)
+  for (const address of ['a'.repeat(601), 7, undefined]) assert.equal(activityTarget({ ...good, address }), undefined, String(address))
+  assert.equal(activityTarget({ ...good, address: 'a'.repeat(600) }).address.length, 600)
+  for (const credential of [Buffer.alloc(31, 1).toString('base64'), Buffer.alloc(33, 1).toString('base64'), 'not-base64', 7, undefined]) assert.equal(activityTarget({ ...good, key: credential }), undefined, String(credential))
+  for (const startedAt of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, '1700000000', null, undefined, NaN]) assert.equal(activityTarget({ ...good, startedAt }), undefined, String(startedAt))
+  assert.equal(activityTarget({ ...good, startedAt: 1 }).startedAt, 1)
+  const withActivity = { ...good, activity: 'activity-1' }
+  assert.deepEqual(activityTarget(withActivity), withActivity)
+  for (const activity of ['', '   ', 'a'.repeat(201), 7, null]) assert.equal(activityTarget({ ...good, activity }), undefined, String(activity))
+  assert.equal(activityTarget({ ...good, activity: 'a'.repeat(200) }).activity.length, 200)
+  assert.equal(activityTarget(good).activity, undefined)
+  assert.equal(pushTarget({ relay: 'http://x.example', address: '1.a', key }), undefined)
+})
+
+test('activity pushes are sealed per phone and use update for working/waiting and end for finished/failed', async () => {
+  const key = Buffer.alloc(32, 5).toString('base64')
+  const otherKey = Buffer.alloc(32, 6).toString('base64')
+  const activityStore = new BridgeStore(join(directory, 'activity-deliver'))
+  for (const id of ['phone-a', 'phone-b', 'phone-c']) activityStore.add({ id, publicKey: `pk-${id}`, name: id, model: 'iPhone', pairedAt: 1, lastSeenAt: 1 })
+  const target = (chat, address, secret, startedAt) => ({ chat, relay: 'https://activity-relay.example', address, key: secret, startedAt })
+  activityStore.setActivity('phone-a', target('chat-1', 'addr-a', key, 1_700_000_000))
+  activityStore.setActivity('phone-b', target('chat-1', 'addr-b', otherKey, 1_700_000_050))
+  activityStore.setActivity('phone-a', target('chat-2', 'addr-2', key, 1_700_000_100))
+  const sent = []
+  const respond = status => async (url, init) => {
+    sent.push({ url: String(url), init, body: JSON.parse(init.body) })
+    return new Response('', { status })
+  }
+  const take = () => sent.splice(0)
+  const now = () => 1_700_000_123_456
+  const secretFor = address => address === 'addr-b' ? otherKey : key
+
+  await deliverActivity(activityStore, { chat: 'chat-1', title: 'T'.repeat(150), status: 'working' }, respond(200), now)
+  const working = take()
+  assert.equal(working.length, 2)
+  for (const { url, init, body } of working) {
+    assert.equal(url, 'https://activity-relay.example/v1/activity')
+    assert.equal(init.method, 'POST')
+    assert.equal(init.headers['content-type'], 'application/json')
+    assert.deepEqual(Object.keys(body).sort(), ['address', 'event', 'state', 'timestamp'])
+    assert.equal(body.event, 'update')
+    assert.equal(body.timestamp, 1_700_000_123)
+  }
+  const first = working.find(entry => entry.body.address === 'addr-a')
+  const second = working.find(entry => entry.body.address === 'addr-b')
+  assert.deepEqual(JSON.parse(unseal(first.body.state, key)), { t: 'T'.repeat(120), s: 'working', b: 1_700_000_000, c: 'chat-1', h: activityStore.identity.hostId })
+  assert.deepEqual(JSON.parse(unseal(second.body.state, otherKey)), { t: 'T'.repeat(120), s: 'working', b: 1_700_000_050, c: 'chat-1', h: activityStore.identity.hostId })
+  assert.ok(!JSON.stringify(working).includes('TTTT'))
+  assert.ok(!JSON.stringify(working).includes(activityStore.identity.hostId))
+
+  await deliverActivity(activityStore, { chat: 'chat-1', title: 'Chat', status: 'waiting' }, respond(200), now)
+  const waiting = take()
+  assert.equal(waiting.length, 2)
+  assert.ok(waiting.every(entry => entry.body.event === 'update'))
+  assert.ok(waiting.every(entry => JSON.parse(unseal(entry.body.state, secretFor(entry.body.address))).s === 'waiting'))
+  assert.ok(waiting.every(entry => entry.body.timestamp === 1_700_000_124))
+  assert.equal(activityStore.get('phone-a').activity.length, 2)
+
+  await deliverActivity(activityStore, { chat: 'chat-1', title: 'Chat', status: 'finished' }, respond(200), now)
+  const finished = take()
+  assert.equal(finished.length, 2)
+  assert.ok(finished.every(entry => entry.body.event === 'end'))
+  assert.ok(finished.every(entry => JSON.parse(unseal(entry.body.state, secretFor(entry.body.address))).s === 'finished'))
+  assert.ok(finished.every(entry => entry.body.timestamp === 1_700_000_125))
+  assert.deepEqual(activityStore.get('phone-a').activity.map(entry => entry.chat), ['chat-2'])
+  assert.equal(activityStore.get('phone-b').activity, undefined)
+
+  // A failed end is kept across network/429/5xx failures so a later replay can retry it.
+  const failed = []
+  let mode = 'offline'
+  activityStore.setActivity('phone-b', target('chat-2', 'addr-b', otherKey, 1_700_000_200))
+  const flaky = async (_url, init) => {
+    failed.push(JSON.parse(init.body))
+    if (mode === 'offline') throw new Error('offline')
+    if (mode === '429') return new Response('', { status: 429 })
+    if (mode === '500') return new Response('', { status: 500 })
+    return new Response('')
+  }
+  const failedEvent = { chat: 'chat-2', title: 'Chat', status: 'failed' }
+  for (const next of ['offline', '429', '500']) {
+    mode = next
+    await deliverActivity(activityStore, failedEvent, flaky, now, [60_000])
+    assert.equal(activityStore.get('phone-a').activity?.length, 1, next)
+    assert.equal(activityStore.get('phone-b').activity?.length, 1, next)
+  }
+  assert.deepEqual(failed.map(entry => entry.timestamp), [1_700_000_123, 1_700_000_123, 1_700_000_124, 1_700_000_124, 1_700_000_125, 1_700_000_125])
+  assert.ok(failed.every(entry => entry.event === 'end'))
+  assert.ok(failed.every(entry => JSON.parse(unseal(entry.state, secretFor(entry.address))).s === 'failed'))
+  mode = 'accepted'
+  await deliverActivity(activityStore, failedEvent, flaky, now, [60_000])
+  assert.equal(failed.length, 8)
+  assert.deepEqual(failed.slice(6).map(entry => entry.timestamp), [1_700_000_126, 1_700_000_126])
+  assert.equal(activityStore.get('phone-a').activity, undefined)
+  assert.equal(activityStore.get('phone-b').activity, undefined)
+})
+
+test('activity tokens the relay says are gone or forbidden are forgotten while transient failures keep them', async () => {
+  const key = Buffer.alloc(32, 2).toString('base64')
+  const activityStore = new BridgeStore(join(directory, 'activity-invalid'))
+  activityStore.add({ id: 'phone-a', publicKey: 'pk-a', name: 'A', model: 'iPhone', pairedAt: 1, lastSeenAt: 1 })
+  activityStore.add({ id: 'phone-b', publicKey: 'pk-b', name: 'B', model: 'iPhone', pairedAt: 1, lastSeenAt: 1 })
+  const make = (address, chat = 'chat-1') => ({ chat, relay: 'https://relay.example', address, key, startedAt: 1_700_000_000 })
+  activityStore.setActivity('phone-a', make('addr-a'))
+  activityStore.setActivity('phone-b', make('addr-b'))
+  await deliverActivity(activityStore, { chat: 'chat-1', title: 'Chat', status: 'waiting' }, async (_url, init) => new Response('', { status: JSON.parse(init.body).address === 'addr-a' ? 410 : 403 }))
+  assert.equal(activityStore.get('phone-a').activity, undefined)
+  assert.equal(activityStore.get('phone-b').activity, undefined)
+
+  activityStore.setActivity('phone-a', make('addr-a'))
+  await deliverActivity(activityStore, { chat: 'chat-1', title: 'Chat', status: 'working' }, async () => new Response('', { status: 500 }))
+  assert.equal(activityStore.get('phone-a').activity?.length, 1)
+  await deliverActivity(activityStore, { chat: 'chat-1', title: 'Chat', status: 'working' }, async () => { throw new Error('offline') })
+  assert.equal(activityStore.get('phone-a').activity?.length, 1)
+  await deliverActivity(activityStore, { chat: 'other', title: 'Other', status: 'working' }, async () => { throw new Error('should not send') })
+  assert.equal(activityStore.get('phone-a').activity?.length, 1)
+
+  // A definitive 410/403 retires an ended registration too.
+  for (const status of [410, 403]) {
+    const chat = `chat-${status}`
+    activityStore.setActivity('phone-a', make('addr-a', chat))
+    await deliverActivity(activityStore, { chat, title: 'Chat', status: 'finished' }, async () => new Response('', { status }))
+    assert.equal(activityStore.get('phone-a').activity?.some(entry => entry.chat === chat), false, String(status))
+  }
+})
+
+test('activity delivery is serialized per chat with monotonic timestamps and snapshot removals', async () => {
+  const key = Buffer.alloc(32, 3).toString('base64')
+  const activityStore = new BridgeStore(join(directory, 'activity-order'))
+  activityStore.add({ id: 'phone-a', publicKey: 'pk-a', name: 'A', model: 'iPhone', pairedAt: 1, lastSeenAt: 1 })
+  const target = (address, startedAt, activity) => ({ chat: 'chat-1', relay: 'https://relay.example', address, key, startedAt, ...(activity !== undefined && { activity }) })
+  activityStore.setActivity('phone-a', target('addr-a', 1_800_000_000, 'act-a'))
+  const calls = []
+  const gate = deferred()
+  const post = async (_url, init) => {
+    calls.push(JSON.parse(init.body))
+    if (calls.length === 1) {
+      await gate.promise
+      return new Response('')
+    }
+    return new Response('')
+  }
+  const now = () => 1_800_000_000_000
+  const deliveries = [
+    deliverActivity(activityStore, { chat: 'chat-1', title: 'Chat', status: 'working' }, post, now),
+    deliverActivity(activityStore, { chat: 'chat-1', title: 'Chat', status: 'waiting' }, post, now),
+    deliverActivity(activityStore, { chat: 'chat-1', title: 'Chat', status: 'finished' }, post, now),
+  ]
+  await settle()
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].event, 'update')
+  gate.resolve()
+  await Promise.all(deliveries)
+  assert.equal(calls.length, 3)
+  assert.deepEqual(calls.map(call => call.event), ['update', 'update', 'end'])
+  assert.deepEqual(calls.map(call => call.timestamp), [1_800_000_000, 1_800_000_001, 1_800_000_002])
+  assert.deepEqual(calls.map(call => JSON.parse(unseal(call.state, key)).s), ['working', 'waiting', 'finished'])
+  assert.equal(activityStore.get('phone-a').activity, undefined)
+
+  // An old end completing after a same-second same-address replacement must not remove it;
+  // the ActivityKit activity id distinguishes the two generations.
+  activityStore.setActivity('phone-a', target('addr-old', 1_800_000_000, 'act-old'))
+  const endGate = deferred()
+  const endCalls = []
+  const endPost = async (_url, init) => {
+    endCalls.push(JSON.parse(init.body))
+    await endGate.promise
+    return new Response('')
+  }
+  const ending = deliverActivity(activityStore, { chat: 'chat-1', title: 'Chat', status: 'finished', timestamp: 1_800_000_050 }, endPost)
+  await settle()
+  assert.equal(endCalls.length, 1)
+  const replacement = target('addr-old', 1_800_000_000, 'act-new')
+  activityStore.setActivity('phone-a', replacement)
+  endGate.resolve()
+  await ending
+  assert.deepEqual(activityStore.get('phone-a').activity, [replacement])
+
+  // The same holds for a definite 410/403 that was already in flight.
+  for (const status of [410, 403]) {
+    const old = target(`addr-${status}-old`, 1_800_000_000, `act-${status}-old`)
+    const fresh = target(`addr-${status}-new`, 1_800_000_000, `act-${status}-new`)
+    activityStore.setActivity('phone-a', old)
+    const goneGate = deferred()
+    const updating = deliverActivity(activityStore, { chat: 'chat-1', title: 'Chat', status: 'waiting', timestamp: 1_800_000_060 }, async () => {
+      await goneGate.promise
+      return new Response('', { status })
+    })
+    await settle()
+    activityStore.setActivity('phone-a', fresh)
+    goneGate.resolve()
+    await updating
+    assert.deepEqual(activityStore.get('phone-a').activity, [fresh], String(status))
+  }
+})
+
+test('a terminal state retries automatically with bounded backoff and cancels on acceptance or a newer state', async () => {
+  const key = Buffer.alloc(32, 8).toString('base64')
+  const activityStore = new BridgeStore(join(directory, 'activity-retry'))
+  activityStore.add({ id: 'phone-a', publicKey: 'pk-a', name: 'A', model: 'iPhone', pairedAt: 1, lastSeenAt: 1 })
+  const target = chat => ({ chat, relay: 'https://relay.example', address: 'addr-a', key, startedAt: 1_800_000_000, activity: 'act-a' })
+  const now = () => 1_800_000_000_000
+
+  // Two transient failures followed by acceptance: retries are serialized and monotonic.
+  activityStore.setActivity('phone-a', target('chat-1'))
+  const calls = []
+  const statuses = [500, 429, 200]
+  const post = async (_url, init) => {
+    calls.push(JSON.parse(init.body))
+    return new Response('', { status: statuses.shift() ?? 200 })
+  }
+  await deliverActivity(activityStore, { chat: 'chat-1', title: 'Chat', status: 'finished' }, post, now, [5, 10])
+  assert.equal(calls.length, 1)
+  await waitFor(() => calls.length === 3)
+  await waitFor(() => activityStore.get('phone-a').activity === undefined)
+  assert.deepEqual(calls.map(call => call.event), ['end', 'end', 'end'])
+  assert.deepEqual(calls.map(call => call.timestamp), [1_800_000_000, 1_800_000_001, 1_800_000_002])
+
+  // Bounded: an always-failing terminal state stops after the configured retries.
+  activityStore.setActivity('phone-a', target('chat-2'))
+  let failures = 0
+  await deliverActivity(activityStore, { chat: 'chat-2', title: 'Chat', status: 'failed' }, async () => {
+    failures += 1
+    return new Response('', { status: 503 })
+  }, now, [5, 5])
+  await waitFor(() => failures === 3)
+  await new Promise(resolve => setTimeout(resolve, 40))
+  assert.equal(failures, 3)
+  assert.equal(activityStore.get('phone-a').activity?.some(entry => entry.chat === 'chat-2'), true)
+
+  // A newer nonterminal state cancels the pending terminal retry.
+  activityStore.setActivity('phone-a', target('chat-3'))
+  let attempts = 0
+  await deliverActivity(activityStore, { chat: 'chat-3', title: 'Chat', status: 'finished' }, async () => {
+    attempts += 1
+    return new Response('', { status: 500 })
+  }, now, [40])
+  assert.equal(attempts, 1)
+  await deliverActivity(activityStore, { chat: 'chat-3', title: 'Chat', status: 'working' }, async () => new Response(''), now)
+  await new Promise(resolve => setTimeout(resolve, 70))
+  assert.equal(attempts, 1)
+  assert.equal(activityStore.get('phone-a').activity?.some(entry => entry.chat === 'chat-3'), true)
+
+  // Acceptance before the timer fires cancels the pending automatic retry too.
+  activityStore.setActivity('phone-a', target('chat-4'))
+  const accepted = []
+  let transient = true
+  const recover = async () => {
+    accepted.push(transient)
+    if (transient) {
+      transient = false
+      return new Response('', { status: 500 })
+    }
+    return new Response('')
+  }
+  await deliverActivity(activityStore, { chat: 'chat-4', title: 'Chat', status: 'finished' }, recover, now, [40])
+  assert.equal(accepted.length, 1)
+  await deliverActivity(activityStore, { chat: 'chat-4', title: 'Chat', status: 'finished' }, recover, now, [40])
+  assert.equal(accepted.length, 2)
+  assert.equal(activityStore.get('phone-a').activity?.some(entry => entry.chat === 'chat-4'), false)
+  await new Promise(resolve => setTimeout(resolve, 70))
+  assert.equal(accepted.length, 2)
+})
+
+test('an accepted old end is not replayed to a same-second new activity generation', async () => {
+  const key = Buffer.alloc(32, 4).toString('base64')
+  const activityStore = new BridgeStore(join(directory, 'activity-retired'))
+  activityStore.add({ id: 'phone-a', publicKey: 'pk-a', name: 'A', model: 'iPhone', pairedAt: 1, lastSeenAt: 1 })
+  const sent = []
+  const post = async (_url, init) => {
+    sent.push(JSON.parse(init.body))
+    return new Response('')
+  }
+  const old = { chat: 'chat-1', relay: 'https://relay.example', address: 'addr-old', key, startedAt: 1_800_000_000, activity: 'act-old' }
+  registerActivity(activityStore, 'phone-a', old, post, () => 1_800_000_000_000)
+  await deliverActivity(activityStore, { chat: 'chat-1', title: 'Old chat', status: 'finished', timestamp: 1_800_000_002 }, post)
+  assert.equal(sent.length, 1)
+  assert.equal(activityStore.get('phone-a').activity, undefined)
+
+  const fresh = { ...old, address: 'addr-new', activity: 'act-new' }
+  registerActivity(activityStore, 'phone-a', fresh, post, () => 1_800_000_003_000)
+  await settle()
+  assert.equal(sent.length, 1)
+  assert.deepEqual(activityStore.get('phone-a').activity, [fresh])
+})
+
+test('a terminal state from a retired generation is rejected even when it is newer than the retirement', async () => {
+  const key = Buffer.alloc(32, 4).toString('base64')
+  const activityStore = new BridgeStore(join(directory, 'activity-retired-late'))
+  activityStore.add({ id: 'phone-a', publicKey: 'pk-a', name: 'A', model: 'iPhone', pairedAt: 1, lastSeenAt: 1 })
+  const sent = []
+  const post = async (_url, init) => {
+    sent.push(JSON.parse(init.body))
+    return new Response('')
+  }
+  const old = { chat: 'chat-1', relay: 'https://relay.example', address: 'addr-old', key, startedAt: 1_800_000_000, activity: 'act-old' }
+  const fresh = { ...old, address: 'addr-new', activity: 'act-new' }
+  registerActivity(activityStore, 'phone-a', old, post, () => 1_800_000_000_000)
+  assert.equal(unregisterActivity(activityStore, 'phone-a', 'chat-1', { startedAt: old.startedAt, activity: old.activity }), true)
+  // The old turn's terminal state is observed after the old activity was already retired.
+  await deliverActivity(activityStore, { chat: 'chat-1', title: 'Old chat', status: 'finished', timestamp: 1_800_000_002 }, post)
+  assert.equal(sent.length, 0)
+  registerActivity(activityStore, 'phone-a', fresh, post, () => 1_800_000_003_000)
+  await settle()
+  assert.equal(sent.length, 0)
+  assert.deepEqual(activityStore.get('phone-a').activity, [fresh])
+})
+
+test('a new activity replays its own turn terminal state after an older generation retired', async () => {
+  const world = activityWorld([{ sessionId: 'main-1', origin: 'agent', projections: { values: { title: 'Main chat' } } }])
+  const activityStore = new BridgeStore(join(directory, 'activity-turn-replay'))
+  const sent = []
+  let clock = 1_800_000_000_000
+  const activityServer = new BridgeServer(activityStore, world.gateway, {
+    port: 0, host: '127.0.0.1', version: 'test', log() {},
+    post: async (url, init) => { sent.push({ url: String(url), body: JSON.parse(init.body) }); return new Response('') },
+    now: () => clock,
+  })
+  let phone
+  try {
+    while (!activityServer.status().listening) await new Promise(resolve => setTimeout(resolve, 10))
+    phone = await Phone.connect({ ...parseLink(activityServer.invite().url), key: newKey() })
+    watchActivity(world.ctx, world.gateway, event => { void activityServer.activity(event).catch(() => {}) }, () => clock, () =>
+      activityStore.list().some(device => (device.activity?.length ?? 0) > 0))
+    const key = Buffer.alloc(32, 7).toString('base64')
+    const make = (address, activity) => ({ chat: 'main-1', relay: 'https://activity-relay.example', address, key, startedAt: 1_800_000_000, activity })
+
+    // Turn A runs on activity A, then ends and retires A.
+    assert.deepEqual(await phone.call('bridge/activity', make('addr-a', 'act-a')), { on: true })
+    clock = 1_800_000_001_000
+    world.emit('session/event', { id: 'main-1' }, { type: 'turn/start' })
+    await settle()
+    clock = 1_800_000_002_000
+    world.emit('session/event', { id: 'main-1' }, { type: 'turn/end', data: { reason: { kind: 'done' } } })
+    await settle()
+    assert.equal(activityStore.get(phone.device).activity, undefined)
+    assert.ok(sent.some(entry => entry.body.address === 'addr-a' && entry.body.event === 'end'))
+    sent.length = 0
+
+    // Turn B starts and ends before its ActivityKit token arrives, in the same startedAt second.
+    clock = 1_800_000_003_000
+    world.emit('session/event', { id: 'main-1' }, { type: 'turn/start' })
+    clock = 1_800_000_004_000
+    world.emit('session/event', { id: 'main-1' }, { type: 'turn/end', data: { reason: { kind: 'done' } } })
+    await settle()
+    assert.equal(sent.length, 0)
+
+    // Registering activity B replays B's own terminal state and retires the fresh registration.
+    clock = 1_800_000_005_000
+    assert.deepEqual(await phone.call('bridge/activity', make('addr-b', 'act-b')), { on: true })
+    await waitFor(() => sent.length === 1)
+    assert.equal(sent[0].body.address, 'addr-b')
+    assert.equal(sent[0].body.event, 'end')
+    assert.deepEqual(JSON.parse(unseal(sent[0].body.state, key)), { t: 'Main chat', s: 'finished', b: 1_800_000_000, c: 'main-1', h: activityStore.identity.hostId })
+    await waitFor(() => activityStore.get(phone.device).activity === undefined)
+  } finally {
+    await phone?.close()
+    await activityServer.close()
+  }
+})
+
+test('an old turn terminal arriving after a newer turn start cannot end the replacement activity', async () => {
+  const key = Buffer.alloc(32, 9).toString('base64')
+  const activityStore = new BridgeStore(join(directory, 'activity-turn-order'))
+  activityStore.add({ id: 'phone-a', publicKey: 'pk-a', name: 'A', model: 'iPhone', pairedAt: 1, lastSeenAt: 1 })
+  const sent = []
+  const post = async (_url, init) => {
+    sent.push(JSON.parse(init.body))
+    return new Response('')
+  }
+  const now = () => 1_800_000_000_000
+  const target = (address, activity) => ({ chat: 'chat-1', relay: 'https://relay.example', address, key, startedAt: 1_800_000_000, activity })
+  const old = target('addr-old', 'act-old')
+  registerActivity(activityStore, 'phone-a', old, post, now)
+
+  // Turn 1 runs and ends on activity A, which retires.
+  await deliverActivity(activityStore, { chat: 'chat-1', title: 'Chat', status: 'working', turn: 1, turnStart: true }, post, now)
+  await deliverActivity(activityStore, { chat: 'chat-1', title: 'Chat', status: 'finished', turn: 1 }, post, now)
+  assert.equal(activityStore.get('phone-a').activity, undefined)
+  assert.equal(sent.filter(entry => entry.event === 'end').length, 1)
+  sent.length = 0
+
+  // Turn 2 starts and activity B registers.
+  await deliverActivity(activityStore, { chat: 'chat-1', title: 'Chat', status: 'working', turn: 2, turnStart: true }, post, now)
+  const fresh = target('addr-new', 'act-new')
+  registerActivity(activityStore, 'phone-a', fresh, post, now)
+  await settle()
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].address, 'addr-new')
+  assert.equal(sent[0].event, 'update')
+
+  // Old turn 1 terminal arrives late: it must not overwrite working turn 2 or end B.
+  await deliverActivity(activityStore, { chat: 'chat-1', title: 'Chat', status: 'failed', turn: 1 }, post, now)
+  await settle()
+  assert.equal(sent.length, 1)
+  assert.deepEqual(activityStore.get('phone-a').activity, [fresh])
+})
+
+test('a replacement activity in the same running turn receives that turn terminal state', async () => {
+  const key = Buffer.alloc(32, 10).toString('base64')
+  const activityStore = new BridgeStore(join(directory, 'activity-turn-same'))
+  activityStore.add({ id: 'phone-a', publicKey: 'pk-a', name: 'A', model: 'iPhone', pairedAt: 1, lastSeenAt: 1 })
+  const sent = []
+  const post = async (_url, init) => {
+    sent.push(JSON.parse(init.body))
+    return new Response('')
+  }
+  const now = () => 1_800_000_000_000
+  const target = (address, activity) => ({ chat: 'chat-1', relay: 'https://relay.example', address, key, startedAt: 1_800_000_000, activity })
+  const old = target('addr-old', 'act-old')
+  registerActivity(activityStore, 'phone-a', old, post, now)
+  await deliverActivity(activityStore, { chat: 'chat-1', title: 'Chat', status: 'working', turn: 1, turnStart: true }, post, now)
+  assert.equal(unregisterActivity(activityStore, 'phone-a', 'chat-1', { startedAt: old.startedAt, activity: old.activity }), true)
+  sent.length = 0
+
+  // Turn 1 ends while no token is registered, then a replacement activity arrives for the same turn.
+  await deliverActivity(activityStore, { chat: 'chat-1', title: 'Chat', status: 'finished', turn: 1 }, post, now)
+  const fresh = target('addr-new', 'act-new')
+  registerActivity(activityStore, 'phone-a', fresh, post, now)
+  await settle()
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].address, 'addr-new')
+  assert.equal(sent[0].event, 'end')
+  assert.equal(activityStore.get('phone-a').activity, undefined)
+})
+
+test('a leftover turn-one registration retired by turn two does not block the new activity turn-two end', async () => {
+  const key = Buffer.alloc(32, 11).toString('base64')
+  const activityStore = new BridgeStore(join(directory, 'activity-leftover'))
+  activityStore.add({ id: 'phone-a', publicKey: 'pk-a', name: 'A', model: 'iPhone', pairedAt: 1, lastSeenAt: 1 })
+  const sent = []
+  let failTurnOneEnd = true
+  const post = async (_url, init) => {
+    const body = JSON.parse(init.body)
+    sent.push(body)
+    if (failTurnOneEnd && body.address === 'addr-a' && body.event === 'end') {
+      failTurnOneEnd = false
+      return new Response('', { status: 500 })
+    }
+    return new Response('')
+  }
+  const now = () => 1_800_000_000_000
+  const target = (address, activity) => ({ chat: 'chat-1', relay: 'https://relay.example', address, key, startedAt: 1_800_000_000, activity })
+
+  // A registers before any turn event, then adopts turn 1 on its first actual delivery.
+  const old = target('addr-a', 'act-a')
+  registerActivity(activityStore, 'phone-a', old, post, now)
+  await settle()
+  assert.equal(sent.length, 0)
+  await deliverActivity(activityStore, { chat: 'chat-1', title: 'Chat', status: 'working', turn: 1, turnStart: true }, post, now)
+  assert.deepEqual(sent.map(entry => [entry.address, entry.event]), [['addr-a', 'update']])
+
+  // Turn 1 ends but A's end fails transiently, leaving A registered into turn 2.
+  await deliverActivity(activityStore, { chat: 'chat-1', title: 'Chat', status: 'finished', turn: 1 }, post, now, [60_000])
+  assert.deepEqual(activityStore.get('phone-a').activity, [old])
+
+  // Turn 2 starts and ends while leftover A is still registered; turn 2's end removes A.
+  await deliverActivity(activityStore, { chat: 'chat-1', title: 'Chat', status: 'working', turn: 2, turnStart: true }, post, now)
+  assert.deepEqual(activityStore.get('phone-a').activity, [old])
+  await deliverActivity(activityStore, { chat: 'chat-1', title: 'Chat', status: 'finished', turn: 2 }, post, now)
+  assert.equal(activityStore.get('phone-a').activity, undefined)
+
+  // A new activity for turn 2 registers after that turn ended and must replay turn 2's end.
+  sent.length = 0
+  const fresh = target('addr-b', 'act-b')
+  registerActivity(activityStore, 'phone-a', fresh, post, now)
+  await settle()
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].address, 'addr-b')
+  assert.equal(sent[0].event, 'end')
+  assert.equal(JSON.parse(unseal(sent[0].state, key)).s, 'finished')
+  assert.equal(activityStore.get('phone-a').activity, undefined)
+})
+
+test('a same-turn replacement receives end after the prior activity was removed by a nonterminal 410', async () => {
+  const key = Buffer.alloc(32, 12).toString('base64')
+  const activityStore = new BridgeStore(join(directory, 'activity-same-turn-410'))
+  activityStore.add({ id: 'phone-a', publicKey: 'pk-a', name: 'A', model: 'iPhone', pairedAt: 1, lastSeenAt: 1 })
+  const sent = []
+  const post = async (_url, init) => {
+    const body = JSON.parse(init.body)
+    sent.push(body)
+    const payload = JSON.parse(unseal(body.state, key))
+    if (body.address === 'addr-a' && body.event === 'update' && payload.s === 'waiting') return new Response('', { status: 410 })
+    return new Response('')
+  }
+  const now = () => 1_800_000_000_000
+  const target = (address, activity) => ({ chat: 'chat-1', relay: 'https://relay.example', address, key, startedAt: 1_800_000_000, activity })
+
+  // Turn 1 is already running before A registers, so A belongs to turn 1.
+  await deliverActivity(activityStore, { chat: 'chat-1', title: 'Chat', status: 'working', turn: 1, turnStart: true }, post, now)
+  const old = target('addr-a', 'act-a')
+  registerActivity(activityStore, 'phone-a', old, post, now)
+  await settle()
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].address, 'addr-a')
+  assert.equal(sent[0].event, 'update')
+
+  // A nonterminal waiting update gets 410: A is retired mid-turn, not ended.
+  await deliverActivity(activityStore, { chat: 'chat-1', title: 'Chat', status: 'waiting', turn: 1 }, post, now)
+  assert.equal(activityStore.get('phone-a').activity, undefined)
+
+  // The turn ends with no target; a replacement activity for the same turn must receive its end.
+  await deliverActivity(activityStore, { chat: 'chat-1', title: 'Chat', status: 'finished', turn: 1 }, post, now)
+  sent.length = 0
+  const fresh = target('addr-b', 'act-b')
+  registerActivity(activityStore, 'phone-a', fresh, post, now)
+  await settle()
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].address, 'addr-b')
+  assert.equal(sent[0].event, 'end')
+  assert.equal(JSON.parse(unseal(sent[0].state, key)).s, 'finished')
+  assert.equal(activityStore.get('phone-a').activity, undefined)
+})
+
+test('bridge/activity persists one registration per phone and chat without exposing tokens in status', async () => {
+  const { phone } = await pair()
+  const key = Buffer.alloc(32, 11).toString('base64')
+  const relay = 'https://activity-bridge.example'
+  const address = '1.activity-address'
+  const args = { chat: 'activity-chat-1', relay, address, key, startedAt: 1_700_000_000, activity: 'activity-1' }
+  const pushed = []
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = async (url, init) => {
+    pushed.push({ url: String(url), body: JSON.parse(init.body) })
+    return new Response('')
+  }
+  try {
+    assert.deepEqual(await phone.call('bridge/activity', args), { on: true })
+    assert.deepEqual(store.get(phone.device).activity, [args])
+    const status = await phone.call('bridge/status')
+    const self = status.devices.find(device => device.id === phone.device)
+    assert.equal('activity' in self, false)
+    const shown = JSON.stringify(status)
+    for (const secret of [relay, address, key, args.activity]) assert.ok(!shown.includes(secret))
+
+    // The server's push path seals the same payload the iOS activity decodes.
+    await server.activity({ chat: args.chat, title: 'Pushed', status: 'working', timestamp: 1_700_000_123 })
+    assert.equal(pushed.length, 1)
+    assert.equal(pushed[0].url, 'https://activity-bridge.example/v1/activity')
+    assert.equal(pushed[0].body.event, 'update')
+    assert.equal(pushed[0].body.timestamp, 1_700_000_123)
+    assert.deepEqual(JSON.parse(unseal(pushed[0].body.state, key)), { t: 'Pushed', s: 'working', b: args.startedAt, c: args.chat, h: store.identity.hostId })
+    pushed.length = 0
+
+    assert.deepEqual(await phone.call('bridge/activity', { ...args, chat: 'activity-chat-2', address: '1.second', activity: 'activity-2' }), { on: true })
+    // Same-second replacement with a new ActivityKit generation replays the running state.
+    const replacement = { ...args, address: '1.replaced', activity: 'activity-2' }
+    assert.deepEqual(await phone.call('bridge/activity', replacement), { on: true })
+    await settle()
+    assert.equal(pushed.length, 1)
+    assert.equal(pushed[0].body.address, '1.replaced')
+    assert.equal(JSON.parse(unseal(pushed[0].body.state, key)).s, 'working')
+    pushed.length = 0
+    assert.deepEqual(store.get(phone.device).activity, [
+      { ...args, chat: 'activity-chat-2', address: '1.second', activity: 'activity-2' },
+      replacement,
+    ])
+
+    // An old activity generation or a generation-less invalid call cannot remove the replacement.
+    assert.deepEqual(await phone.call('bridge/activity', { ...args, relay: 'http://insecure.example' }), { on: false })
+    assert.deepEqual(await phone.call('bridge/activity', { chat: args.chat, startedAt: args.startedAt, activity: args.activity }), { on: false })
+    assert.deepEqual(await phone.call('bridge/activity', { chat: args.chat, startedAt: args.startedAt, activity: 'wrong' }), { on: false })
+    assert.deepEqual(await phone.call('bridge/activity', { ...args, chat: '   ' }), { on: false })
+    assert.deepEqual(store.get(phone.device).activity, [
+      { ...args, chat: 'activity-chat-2', address: '1.second', activity: 'activity-2' },
+      replacement,
+    ])
+
+    // The matching generation unregisters only itself.
+    assert.deepEqual(await phone.call('bridge/activity', { chat: args.chat, startedAt: replacement.startedAt, activity: replacement.activity }), { on: false })
+    assert.deepEqual(store.get(phone.device).activity, [{ ...args, chat: 'activity-chat-2', address: '1.second', activity: 'activity-2' }])
+    assert.deepEqual(await phone.call('bridge/activity', { chat: 'activity-chat-2' }), { on: false })
+    assert.equal(store.get(phone.device).activity, undefined)
+
+    assert.deepEqual(await phone.call('bridge/activity', args), { on: true })
+    await settle()
+    assert.ok(pushed.every(entry => entry.body.address === address))
+    const reopened = new BridgeStore(join(directory, 'state'))
+    assert.deepEqual(reopened.get(phone.device).activity, [args])
+    const resumed = []
+    await deliverActivity(reopened, { chat: args.chat, title: 'After restart', status: 'working' }, async (url, init) => {
+      resumed.push({ url: String(url), body: JSON.parse(init.body) })
+      return new Response('')
+    })
+    assert.equal(resumed.length, 1)
+    assert.equal(resumed[0].url, 'https://activity-bridge.example/v1/activity')
+    assert.equal(resumed[0].body.address, address)
+    assert.equal(JSON.parse(unseal(resumed[0].body.state, key)).t, 'After restart')
+    assert.deepEqual(await phone.call('bridge/activity', { chat: args.chat, startedAt: args.startedAt, activity: args.activity }), { on: false })
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+  await phone.close()
+})
+
+test('activity middleware passes sync and async answers through and resumes working only for an active turn', async () => {
+  const items = [{ sessionId: 'main-1', origin: 'agent', cwd: '/work', projections: { values: { title: 'Main chat' } } }]
+  const world = activityWorld(items)
+  let clock = 1_800_000_000_000
+  const events = []
+  watchActivity(world.ctx, world.gateway, event => events.push(event), () => clock)
+  const session = { id: 'main-1' }
+  const take = () => events.splice(0)
+
+  world.emit('session/event', session, { type: 'turn/start' })
+  await settle()
+  assert.deepEqual(take(), [{ chat: 'main-1', title: 'Main chat', status: 'working', timestamp: 1_800_000_000 }])
+
+  let calls = 0
+  const syncResult = world.waterfall('approval/request', { agent: { session }, toolName: 'bash' }, () => { calls += 1; return 'allowed-once' })
+  assert.equal(syncResult, 'allowed-once')
+  assert.equal(calls, 1)
+  await settle()
+  assert.deepEqual(take(), [
+    { chat: 'main-1', title: 'Main chat', status: 'waiting', timestamp: 1_800_000_000 },
+    { chat: 'main-1', title: 'Main chat', status: 'working', timestamp: 1_800_000_000 },
+  ])
+
+  let release
+  const pending = world.waterfall('user-questions/request', { agent: { session }, questions: [{ question: 'Color?' }] }, () => new Promise(resolve => { release = () => resolve('blue') }))
+  assert.ok(pending instanceof Promise)
+  await settle()
+  assert.deepEqual(take(), [{ chat: 'main-1', title: 'Main chat', status: 'waiting', timestamp: 1_800_000_000 }])
+  release()
+  assert.equal(await pending, 'blue')
+  await settle()
+  assert.deepEqual(take(), [{ chat: 'main-1', title: 'Main chat', status: 'working', timestamp: 1_800_000_000 }])
+
+  clock = 1_800_000_060_000
+  world.emit('session/event', session, { type: 'turn/end', data: { reason: { kind: 'done' } } })
+  await settle()
+  assert.deepEqual(take(), [{ chat: 'main-1', title: 'Main chat', status: 'finished', timestamp: 1_800_000_060 }])
+
+  // Outside a turn a request still shows waiting, but completing it does not resume work.
+  const idle = world.waterfall('approval/request', { agent: { session }, toolName: 'bash' }, () => Promise.resolve('rejected'))
+  assert.equal(await idle, 'rejected')
+  await settle()
+  assert.deepEqual(take(), [{ chat: 'main-1', title: 'Main chat', status: 'waiting', timestamp: 1_800_000_060 }])
+
+  // A rejected answer passes through unchanged and does not send working.
+  clock = 1_800_000_120_000
+  world.emit('session/event', session, { type: 'turn/start' })
+  await settle(); take()
+  const reason = new Error('no answer')
+  let rejectNext
+  const failing = world.waterfall('approval/request', { agent: { session } }, () => new Promise((_, reject) => { rejectNext = reject }))
+  rejectNext(reason)
+  await assert.rejects(failing, error => error === reason)
+  await settle()
+  assert.deepEqual(take(), [{ chat: 'main-1', title: 'Main chat', status: 'waiting', timestamp: 1_800_000_120 }])
+
+  // A turn ending before the answer completes sends finished and no late working update.
+  clock = 1_800_000_150_000
+  world.emit('session/event', session, { type: 'turn/end', data: { reason: { kind: 'done' } } })
+  await settle(); take()
+  clock = 1_800_000_160_000
+  world.emit('session/event', session, { type: 'turn/start' })
+  await settle(); take()
+  let finishRequest
+  const cancelled = world.waterfall('approval/request', { agent: { session } }, () => new Promise(resolve => { finishRequest = resolve }))
+  await settle()
+  assert.deepEqual(take(), [{ chat: 'main-1', title: 'Main chat', status: 'waiting', timestamp: 1_800_000_160 }])
+  clock = 1_800_000_170_000
+  world.emit('session/event', session, { type: 'turn/end', data: { reason: { kind: 'error' } } })
+  await settle()
+  assert.deepEqual(take(), [{ chat: 'main-1', title: 'Main chat', status: 'failed', timestamp: 1_800_000_170 }])
+  finishRequest('cancelled')
+  assert.equal(await cancelled, 'cancelled')
+  await settle()
+  assert.deepEqual(take(), [])
+})
+
+test('activity requests map helpers to the main chat and helper turn boundaries do not end the parent', async () => {
+  const items = [
+    { sessionId: 'main-1', origin: 'agent', cwd: '/work', projections: { values: { title: 'Main chat' } } },
+    { sessionId: 'helper-1', origin: 'subagent', parentSessionId: 'main-1', projections: { values: { title: 'Helper' } } },
+  ]
+  const world = activityWorld(items)
+  const events = []
+  watchActivity(world.ctx, world.gateway, event => events.push(event), () => 1_800_000_000_000)
+  const take = () => events.splice(0)
+  const main = { id: 'main-1' }
+  const helper = { id: 'helper-1' }
+
+  world.emit('session/event', main, { type: 'turn/start' })
+  await settle()
+  assert.deepEqual(take(), [{ chat: 'main-1', title: 'Main chat', status: 'working', timestamp: 1_800_000_000 }])
+
+  // Helper turn events are ignored, even when the helper fails.
+  world.emit('session/event', helper, { type: 'turn/start' })
+  world.emit('session/event', helper, { type: 'turn/end', data: { reason: { kind: 'error' } } })
+  await settle()
+  assert.deepEqual(take(), [])
+  // A fresh helper turn starts before its request, clearing the earlier helper turn end.
+  world.emit('session/event', helper, { type: 'turn/start' })
+
+  // A helper's request is the main chat's wait, and its answer resumes the main activity.
+  let release
+  const asked = world.waterfall('user-questions/request', { agent: { session: helper }, questions: [{ question: 'Proceed?' }] }, () => new Promise(resolve => { release = () => resolve('yes') }))
+  await settle()
+  assert.deepEqual(take(), [{ chat: 'main-1', title: 'Main chat', status: 'waiting', timestamp: 1_800_000_000 }])
+  release()
+  assert.equal(await asked, 'yes')
+  await settle()
+  assert.deepEqual(take(), [{ chat: 'main-1', title: 'Main chat', status: 'working', timestamp: 1_800_000_000 }])
+
+  world.emit('session/event', main, { type: 'turn/end', data: {} })
+  await settle()
+  assert.deepEqual(take(), [{ chat: 'main-1', title: 'Main chat', status: 'finished', timestamp: 1_800_000_000 }])
+})
+
+test('a helper waiting request resumes working when only the helper session is active', async () => {
+  const items = [
+    { sessionId: 'main-1', origin: 'agent', cwd: '/work', projections: { values: { title: 'Main chat' } } },
+    { sessionId: 'helper-1', origin: 'subagent', parentSessionId: 'main-1', projections: { values: { title: 'Helper' } } },
+  ]
+  const world = activityWorld(items)
+  const events = []
+  watchActivity(world.ctx, world.gateway, event => events.push(event), () => 1_800_000_000_000)
+  const helper = { id: 'helper-1' }
+
+  // Only the helper's own turn/start is observed; no parent turn/end was observed.
+  world.emit('session/event', helper, { type: 'turn/start' })
+  await settle()
+  assert.deepEqual(events, [])
+
+  let release
+  const asked = world.waterfall('approval/request', { agent: { session: helper }, toolName: 'bash' }, () => new Promise(resolve => { release = () => resolve('allowed-once') }))
+  await settle()
+  assert.deepEqual(events.splice(0), [{ chat: 'main-1', title: 'Main chat', status: 'waiting', timestamp: 1_800_000_000 }])
+  release()
+  assert.equal(await asked, 'allowed-once')
+  await settle()
+  assert.deepEqual(events, [{ chat: 'main-1', title: 'Main chat', status: 'working', timestamp: 1_800_000_000 }])
+})
+
+test('a waiting request resumes working after a watcher reload unless a turn end was observed', async () => {
+  const items = [
+    { sessionId: 'main-1', origin: 'agent', projections: { values: { title: 'Main chat' } } },
+    { sessionId: 'helper-1', origin: 'subagent', parentSessionId: 'main-1', projections: { values: { title: 'Helper' } } },
+  ]
+
+  // Fresh watcher: no turn/start was observed because the plug-in reloaded mid-turn.
+  const reloaded = activityWorld(items)
+  const resumed = []
+  watchActivity(reloaded.ctx, reloaded.gateway, event => resumed.push(event), () => 1_800_000_000_000)
+  let releaseMain
+  const mainAsked = reloaded.waterfall('approval/request', { agent: { session: { id: 'main-1' } }, toolName: 'bash' }, () => new Promise(resolve => { releaseMain = () => resolve('allowed-once') }))
+  await settle()
+  assert.deepEqual(resumed.splice(0), [{ chat: 'main-1', title: 'Main chat', status: 'waiting', timestamp: 1_800_000_000 }])
+  releaseMain()
+  assert.equal(await mainAsked, 'allowed-once')
+  await settle()
+  assert.deepEqual(resumed, [{ chat: 'main-1', title: 'Main chat', status: 'working', timestamp: 1_800_000_000 }])
+
+  // A turn/end observed for the original helper session suppresses its late working update.
+  const helperEnded = activityWorld(items)
+  const helperEvents = []
+  watchActivity(helperEnded.ctx, helperEnded.gateway, event => helperEvents.push(event), () => 1_800_000_000_000)
+  let releaseHelper
+  const helperAsked = helperEnded.waterfall('user-questions/request', { agent: { session: { id: 'helper-1' } }, questions: [{ question: 'Proceed?' }] }, () => new Promise(resolve => { releaseHelper = () => resolve('yes') }))
+  await settle()
+  helperEvents.splice(0)
+  helperEnded.emit('session/event', { id: 'helper-1' }, { type: 'turn/end', data: {} })
+  releaseHelper()
+  assert.equal(await helperAsked, 'yes')
+  await settle()
+  assert.deepEqual(helperEvents, [])
+
+  // A turn/end observed for the mapped parent also suppresses working.
+  const parentEnded = activityWorld(items)
+  const parentEvents = []
+  watchActivity(parentEnded.ctx, parentEnded.gateway, event => parentEvents.push(event), () => 1_800_000_000_000)
+  let releaseParent
+  const parentAsked = parentEnded.waterfall('approval/request', { agent: { session: { id: 'helper-1' } }, toolName: 'bash' }, () => new Promise(resolve => { releaseParent = () => resolve('allowed-once') }))
+  await settle()
+  parentEvents.splice(0)
+  parentEnded.emit('session/event', { id: 'main-1' }, { type: 'turn/end', data: {} })
+  await settle()
+  assert.deepEqual(parentEvents.splice(0), [{ chat: 'main-1', title: 'Main chat', status: 'finished', timestamp: 1_800_000_000 }])
+  releaseParent()
+  assert.equal(await parentAsked, 'allowed-once')
+  await settle()
+  assert.deepEqual(parentEvents, [])
+})
+
+test('chatOf follows nested subagent parents to the main chat and stops on cycles', async () => {
+  const world = activityWorld([
+    { sessionId: 'main-1', origin: 'agent', cwd: '/work', projections: { values: { title: 'Main chat' } } },
+    { sessionId: 'helper-1', origin: 'subagent', parentSessionId: 'main-1', projections: { values: { title: 'Helper one' } } },
+    { sessionId: 'helper-2', origin: 'subagent', parentSessionId: 'helper-1', projections: { values: { title: 'Helper two' } } },
+  ])
+  assert.deepEqual(await chatOf(world.gateway, 'helper-2'), { id: 'main-1', title: 'Main chat', isSubagent: true, folder: '/work' })
+  const cycle = activityWorld([
+    { sessionId: 'a', origin: 'subagent', parentSessionId: 'b', projections: { values: { title: 'A' } } },
+    { sessionId: 'b', origin: 'subagent', parentSessionId: 'a', projections: { values: { title: 'B' } } },
+  ])
+  assert.deepEqual(await chatOf(cycle.gateway, 'a'), { id: 'a', title: 'DeepSeek Harness', isSubagent: true })
+})
+
+test('answering one helper request waits for every other pending request mapped to the same parent', async () => {
+  const items = [
+    { sessionId: 'main-1', origin: 'agent', projections: { values: { title: 'Main chat' } } },
+    { sessionId: 'helper-1', origin: 'subagent', parentSessionId: 'main-1', projections: { values: { title: 'Helper one' } } },
+    { sessionId: 'helper-2', origin: 'subagent', parentSessionId: 'helper-1', projections: { values: { title: 'Helper two' } } },
+  ]
+  const world = activityWorld(items)
+  const events = []
+  const take = () => events.splice(0)
+  watchActivity(world.ctx, world.gateway, event => events.push(event), () => 1_800_000_000_000)
+  world.emit('session/event', { id: 'main-1' }, { type: 'turn/start' })
+  await settle()
+  take()
+
+  let releaseOne, releaseTwo
+  const one = world.waterfall('approval/request', { agent: { session: { id: 'helper-1' } }, toolName: 'bash' }, () => new Promise(resolve => { releaseOne = () => resolve('allowed-once') }))
+  const two = world.waterfall('user-questions/request', { agent: { session: { id: 'helper-2' } }, questions: [{ question: 'Ready?' }] }, () => new Promise(resolve => { releaseTwo = () => resolve('yes') }))
+  await settle()
+  assert.deepEqual(take(), [
+    { chat: 'main-1', title: 'Main chat', status: 'waiting', timestamp: 1_800_000_000 },
+    { chat: 'main-1', title: 'Main chat', status: 'waiting', timestamp: 1_800_000_000 },
+  ])
+  releaseOne()
+  assert.equal(await one, 'allowed-once')
+  await settle()
+  assert.deepEqual(take(), [])
+  releaseTwo()
+  assert.equal(await two, 'yes')
+  await settle()
+  assert.deepEqual(take(), [{ chat: 'main-1', title: 'Main chat', status: 'working', timestamp: 1_800_000_000 }])
+
+  // A rejected request leaves the pending set too, so the remaining answer still resumes work.
+  let rejectThree, releaseFour
+  const three = world.waterfall('approval/request', { agent: { session: { id: 'helper-1' } }, toolName: 'bash' }, () => new Promise((_, reject) => { rejectThree = reject }))
+  const four = world.waterfall('approval/request', { agent: { session: { id: 'helper-2' } }, toolName: 'bash' }, () => new Promise(resolve => { releaseFour = () => resolve('allowed-once') }))
+  await settle()
+  take()
+  const reason = new Error('cancelled')
+  rejectThree(reason)
+  await assert.rejects(three, error => error === reason)
+  await settle()
+  assert.deepEqual(take(), [])
+  releaseFour()
+  assert.equal(await four, 'allowed-once')
+  await settle()
+  assert.deepEqual(take(), [{ chat: 'main-1', title: 'Main chat', status: 'working', timestamp: 1_800_000_000 }])
+})
+
+test('activity tracks turn state without registrations and avoids chat lookups until a request needs mapping', async () => {
+  const items = [
+    { sessionId: 'main-1', origin: 'agent', projections: { values: { title: 'Main chat' } } },
+    { sessionId: 'helper-1', origin: 'subagent', parentSessionId: 'main-1', projections: { values: { title: 'Helper' } } },
+  ]
+  const quiet = activityWorld(items)
+  let calls = 0
+  const originalCall = quiet.gateway.call.bind(quiet.gateway)
+  quiet.gateway.call = async (...args) => { calls += 1; return originalCall(...args) }
+  const events = []
+  let clock = 1_800_000_000_000
+  watchActivity(quiet.ctx, quiet.gateway, event => events.push(event), () => clock, () => false)
+  const take = () => events.splice(0)
+
+  quiet.emit('session/event', { id: 'main-1' }, { type: 'turn/start' })
+  assert.equal(calls, 0)
+  assert.deepEqual(take(), [{ chat: 'main-1', title: 'DeepSeek Harness', status: 'working', timestamp: 1_800_000_000 }])
+
+  // A helper's request still maps to its parent so an early waiting state is not lost.
+  clock = 1_800_000_010_000
+  let release
+  const asked = quiet.waterfall('approval/request', { agent: { session: { id: 'helper-1' } }, toolName: 'bash' }, () => new Promise(resolve => { release = () => resolve('allowed-once') }))
+  await settle()
+  assert.equal(calls, 1)
+  assert.deepEqual(take(), [{ chat: 'main-1', title: 'Main chat', status: 'waiting', timestamp: 1_800_000_010 }])
+  release()
+  assert.equal(await asked, 'allowed-once')
+  await settle()
+  assert.deepEqual(take(), [{ chat: 'main-1', title: 'Main chat', status: 'working', timestamp: 1_800_000_010 }])
+
+  clock = 1_800_000_020_000
+  quiet.emit('session/event', { id: 'main-1' }, { type: 'turn/end', data: {} })
+  assert.equal(calls, 1)
+  assert.deepEqual(take(), [{ chat: 'main-1', title: 'Main chat', status: 'finished', timestamp: 1_800_000_020 }])
+})
+
+test('activity events fall back to the generic title when chat lookup fails', async () => {
+  const world = activityWorld()
+  world.gateway.call = async () => { throw new Error('offline') }
+  const events = []
+  watchActivity(world.ctx, world.gateway, event => events.push(event), () => 1_800_000_000_000)
+  world.emit('session/event', { id: 'solo' }, { type: 'turn/start' })
+  await settle()
+  assert.deepEqual(events, [{ chat: 'solo', title: 'DeepSeek Harness', status: 'working', timestamp: 1_800_000_000 }])
+})
+
+test('alerts and activity share request middleware without changing sync or async answers', async () => {
+  const items = [{ sessionId: 'main-1', origin: 'agent', projections: { values: { title: 'Main chat' } } }]
+  const world = activityWorld(items)
+  const alerts = []
+  const activity = []
+  watch(world.ctx, alert => alerts.push(alert), () => 0)
+  watchActivity(world.ctx, world.gateway, event => activity.push(event), () => 0)
+  const session = { id: 'main-1' }
+  assert.equal(world.waterfall('approval/request', { agent: { session }, toolName: 'bash' }, () => 'allowed-once'), 'allowed-once')
+  await settle()
+  assert.deepEqual(alerts.map(alert => alert.kind), ['input'])
+  assert.equal(alerts[0].body, 'Needs your approval to use bash.')
+  // The resolved request proves work is active even though no turn/start was observed.
+  assert.deepEqual(activity.map(event => event.status), ['waiting', 'working'])
+
+  let release
+  const answer = world.waterfall('user-questions/request', { agent: { session }, questions: [{ question: 'Which?' }] }, () => new Promise(resolve => { release = () => resolve('b') }))
+  await settle()
+  assert.deepEqual(alerts.map(alert => alert.kind), ['input', 'input'])
+  assert.equal(alerts[1].body, 'Which?')
+  assert.deepEqual(activity.map(event => event.status), ['waiting', 'working', 'waiting'])
+  release()
+  assert.equal(await answer, 'b')
+  await settle()
+  assert.deepEqual(activity.map(event => event.status), ['waiting', 'working', 'waiting', 'working'])
+
+  const reason = new Error('denied')
+  const failed = world.waterfall('approval/request', { agent: { session } }, () => Promise.reject(reason))
+  await assert.rejects(failed, error => error === reason)
+  await settle()
+  assert.deepEqual(alerts.map(alert => alert.kind), ['input', 'input', 'input'])
+  assert.deepEqual(activity.map(event => event.status), ['waiting', 'working', 'waiting', 'working', 'waiting'])
+  assert.equal(activity.length, 5)
+})
+
+test('an early waiting state survives without a token and is replayed when a phone registers', async () => {
+  const items = [
+    { sessionId: 'main-1', origin: 'agent', projections: { values: { title: 'Main chat' } } },
+    { sessionId: 'helper-1', origin: 'subagent', parentSessionId: 'main-1', projections: { values: { title: 'Helper' } } },
+  ]
+  const world = activityWorld(items)
+  const activityStore = new BridgeStore(join(directory, 'activity-early-wait'))
+  const sent = []
+  let clock = 1_800_000_000_000
+  const activityServer = new BridgeServer(activityStore, world.gateway, {
+    port: 0, host: '127.0.0.1', version: 'test', log() {},
+    post: async (url, init) => { sent.push({ url: String(url), body: JSON.parse(init.body) }); return new Response('') },
+    now: () => clock,
+  })
+  let phone
+  try {
+    while (!activityServer.status().listening) await new Promise(resolve => setTimeout(resolve, 10))
+    phone = await Phone.connect({ ...parseLink(activityServer.invite().url), key: newKey() })
+    watchActivity(world.ctx, world.gateway, event => { void activityServer.activity(event).catch(() => {}) }, () => clock, () =>
+      activityStore.list().some(device => (device.activity?.length ?? 0) > 0))
+    const key = Buffer.alloc(32, 7).toString('base64')
+    // The phone's clock is ahead of the Mac's; replay must not depend on synced clocks.
+    const registration = { chat: 'main-1', relay: 'https://activity-relay.example', address: 'addr-1', key, startedAt: 1_900_000_000, activity: 'act-1' }
+
+    // No token yet: the turn starts and a helper asks a question.
+    world.emit('session/event', { id: 'main-1' }, { type: 'turn/start' })
+    clock = 1_800_000_010_000
+    let release
+    const asked = world.waterfall('approval/request', { agent: { session: { id: 'helper-1' } }, toolName: 'bash' }, () => new Promise(resolve => { release = () => resolve('allowed-once') }))
+    await settle()
+    assert.equal(sent.length, 0)
+
+    // The token arrives while waiting: replay the running state instead of losing it.
+    assert.deepEqual(await phone.call('bridge/activity', registration), { on: true })
+    await settle()
+    assert.equal(sent.length, 1)
+    assert.equal(sent[0].url, 'https://activity-relay.example/v1/activity')
+    assert.equal(sent[0].body.address, 'addr-1')
+    assert.equal(sent[0].body.event, 'update')
+    assert.equal(sent[0].body.timestamp, 1_800_000_010)
+    assert.deepEqual(JSON.parse(unseal(sent[0].body.state, key)), { t: 'Main chat', s: 'waiting', b: 1_900_000_000, c: 'main-1', h: activityStore.identity.hostId })
+
+    // Answering resumes work for the registered activity with a later timestamp.
+    clock = 1_800_000_020_000
+    release()
+    assert.equal(await asked, 'allowed-once')
+    await settle()
+    assert.equal(sent.length, 2)
+    assert.equal(sent[1].body.event, 'update')
+    assert.ok(sent[1].body.timestamp > sent[0].body.timestamp)
+    assert.equal(JSON.parse(unseal(sent[1].body.state, key)).s, 'working')
+    assert.equal(activityStore.get(phone.device).activity?.length, 1)
+  } finally {
+    await phone?.close()
+    await activityServer.close()
+  }
+})
+
+test('an early failed state is replayed on registration, retried after a transient failure, and removed once accepted', async () => {
+  const items = [{ sessionId: 'main-1', origin: 'agent', projections: { values: { title: 'Main chat' } } }]
+  const world = activityWorld(items)
+  const activityStore = new BridgeStore(join(directory, 'activity-early-end'))
+  const sent = []
+  let clock = 1_800_000_000_000
+  let relayStatus = 500
+  const activityServer = new BridgeServer(activityStore, world.gateway, {
+    port: 0, host: '127.0.0.1', version: 'test', log() {},
+    post: async (url, init) => { sent.push({ url: String(url), body: JSON.parse(init.body) }); return new Response('', { status: relayStatus }) },
+    now: () => clock,
+    activityRetryDelays: [60_000],
+  })
+  let phone
+  try {
+    while (!activityServer.status().listening) await new Promise(resolve => setTimeout(resolve, 10))
+    phone = await Phone.connect({ ...parseLink(activityServer.invite().url), key: newKey() })
+    watchActivity(world.ctx, world.gateway, event => { void activityServer.activity(event).catch(() => {}) }, () => clock, () =>
+      activityStore.list().some(device => (device.activity?.length ?? 0) > 0))
+    const key = Buffer.alloc(32, 7).toString('base64')
+    const registration = { chat: 'main-1', relay: 'https://activity-relay.example', address: 'addr-1', key, startedAt: 1_900_000_000, activity: 'act-1' }
+
+    world.emit('session/event', { id: 'main-1' }, { type: 'turn/start' })
+    clock = 1_800_000_005_000
+    world.emit('session/event', { id: 'main-1' }, { type: 'turn/end', data: { reason: { kind: 'error' } } })
+    assert.equal(sent.length, 0)
+
+    // The first replay gets a 5xx: the registration is kept for a retry.
+    assert.deepEqual(await phone.call('bridge/activity', registration), { on: true })
+    await settle()
+    assert.equal(sent.length, 1)
+    assert.equal(sent[0].body.event, 'end')
+    assert.equal(sent[0].body.timestamp, 1_800_000_005)
+    assert.deepEqual(JSON.parse(unseal(sent[0].body.state, key)), { t: 'Main chat', s: 'failed', b: 1_900_000_000, c: 'main-1', h: activityStore.identity.hostId })
+    assert.equal(activityStore.get(phone.device).activity?.length, 1)
+
+    // Registering again replays the latest terminal state; an accepted end retires it.
+    relayStatus = 200
+    assert.deepEqual(await phone.call('bridge/activity', registration), { on: true })
+    await settle()
+    assert.equal(sent.length, 2)
+    assert.equal(sent[1].body.event, 'end')
+    assert.equal(sent[1].body.timestamp, 1_800_000_006)
+    assert.deepEqual(JSON.parse(unseal(sent[1].body.state, key)), { t: 'Main chat', s: 'failed', b: 1_900_000_000, c: 'main-1', h: activityStore.identity.hostId })
+    assert.equal(activityStore.get(phone.device).activity, undefined)
+  } finally {
+    await phone?.close()
+    await activityServer.close()
+  }
+})
+
+test('a queued old turn end cannot end a same-second replacement activity', async () => {
+  const items = [{ sessionId: 'main-1', origin: 'agent', projections: { values: { title: 'Main chat' } } }]
+  const world = activityWorld(items)
+  const baseCall = world.gateway.call.bind(world.gateway)
+  let hold = false
+  let releaseHold
+  world.gateway.call = async (...args) => {
+    if (hold && args[0] === 'session/list') await new Promise(resolve => { releaseHold = resolve })
+    return baseCall(...args)
+  }
+  const activityStore = new BridgeStore(join(directory, 'activity-queued-end'))
+  const sent = []
+  let clock = 1_800_000_000_000
+  const activityServer = new BridgeServer(activityStore, world.gateway, {
+    port: 0, host: '127.0.0.1', version: 'test', log() {},
+    post: async (url, init) => { sent.push({ url: String(url), body: JSON.parse(init.body) }); return new Response('') },
+    now: () => clock,
+  })
+  let phone
+  try {
+    while (!activityServer.status().listening) await new Promise(resolve => setTimeout(resolve, 10))
+    phone = await Phone.connect({ ...parseLink(activityServer.invite().url), key: newKey() })
+    watchActivity(world.ctx, world.gateway, event => { void activityServer.activity(event).catch(() => {}) }, () => clock, () =>
+      activityStore.list().some(device => (device.activity?.length ?? 0) > 0))
+    const key = Buffer.alloc(32, 7).toString('base64')
+    const make = (address, activity) => ({ chat: 'main-1', relay: 'https://activity-relay.example', address, key, startedAt: 1_800_000_000, activity })
+    assert.deepEqual(await phone.call('bridge/activity', make('addr-old', 'act-old')), { on: true })
+
+    // The old turn ends while the chat lookup that maps its title is held back.
+    clock = 1_800_000_005_000
+    hold = true
+    world.emit('session/event', { id: 'main-1' }, { type: 'turn/end', data: { reason: { kind: 'done' } } })
+    await settle()
+    assert.equal(typeof releaseHold, 'function')
+
+    // A replacement activity starts in the same second with a new ActivityKit id.
+    clock = 1_800_000_006_000
+    assert.deepEqual(await phone.call('bridge/activity', make('addr-new', 'act-new')), { on: true })
+    assert.deepEqual(activityStore.get(phone.device).activity.map(entry => entry.activity), ['act-new'])
+
+    hold = false
+    releaseHold()
+    await settle()
+    // The old end was superseded by the new registration and must not reach the replacement.
+    assert.deepEqual(sent, [])
+    assert.deepEqual(activityStore.get(phone.device).activity.map(entry => entry.activity), ['act-new'])
+
+    // The replacement's own turn still updates and ends it.
+    clock = 1_800_000_010_000
+    world.emit('session/event', { id: 'main-1' }, { type: 'turn/start' })
+    await settle()
+    assert.equal(sent.length, 1)
+    assert.equal(sent[0].body.address, 'addr-new')
+    assert.equal(sent[0].body.event, 'update')
+    assert.equal(JSON.parse(unseal(sent[0].body.state, key)).s, 'working')
+    clock = 1_800_000_020_000
+    world.emit('session/event', { id: 'main-1' }, { type: 'turn/end', data: {} })
+    await settle()
+    assert.equal(sent.length, 2)
+    assert.equal(sent[1].body.event, 'end')
+    assert.equal(activityStore.get(phone.device).activity, undefined)
+  } finally {
+    await phone?.close()
+    await activityServer.close()
+  }
 })
 
 test('a project folder\'s instructions can be read and saved', async () => {

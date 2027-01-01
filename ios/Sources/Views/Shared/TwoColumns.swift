@@ -13,11 +13,12 @@ struct TwoColumns<Selection: Hashable, Sidebar: View, Detail: View>: View {
     @Binding var selection: Selection?
     /// A third column is open. The list steps aside for it where three do not fit.
     @Binding var needsRoom: Bool
+    /// How many pages are pushed on top of the choice, in the page's own stack.
+    let depth: Int
     @ViewBuilder let sidebar: Sidebar
     @ViewBuilder let detail: Detail
     @State private var visibility = NavigationSplitViewVisibility.all
     @State private var column = NavigationSplitViewColumn.detail
-    @State private var rail: CGFloat = 0
     @State private var coversPage = false
     @State private var fitsThree = false
     @State private var steppedAside = false
@@ -27,9 +28,7 @@ struct TwoColumns<Selection: Hashable, Sidebar: View, Detail: View>: View {
         NavigationSplitView(columnVisibility: $visibility, preferredCompactColumn: $column) { sidebar } detail: { detail }
             .navigationSplitViewStyle(.balanced)
             .environment(\.isSplit, width == .regular)
-            .environment(\.sideRail, width == .compact ? rail : 0)
-            // A closed iPhone Duo keeps the clock and battery beside the page, not above it.
-            .onGeometryChange(for: CGFloat.self) { $0.size.height > $0.size.width && $0.safeAreaInsets.trailing > 50 ? $0.safeAreaInsets.trailing : 0 } action: { rail = $0 }
+            .readsVerticalBar(isCompact: width == .compact)
             .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
                 fitsThree = size.width >= 1000
                 let covers = size.height > size.width && size.width < 800
@@ -40,7 +39,12 @@ struct TwoColumns<Selection: Hashable, Sidebar: View, Detail: View>: View {
                 if coversPage { settle() }
             }
             // Going back to the list closes the page, so the same row opens it again.
-            .onChange(of: column) { if width == .compact, column == .sidebar, selection != nil { selection = nil } }
+            .onChange(of: Position(column: column, depth: depth)) { old, new in
+                guard width == .compact, new.column == .sidebar, selection != nil else { return }
+                // On one screen iOS reports any step back as a return to the list, even one
+                // that only leaves a page pushed on top of the choice.
+                if old.depth > 0 { column = .detail } else { selection = nil }
+            }
             .onChange(of: needsRoom) {
                 if needsRoom, !fitsThree, visibility != .detailOnly {
                     steppedAside = true
@@ -58,4 +62,24 @@ struct TwoColumns<Selection: Hashable, Sidebar: View, Detail: View>: View {
     }
 
     private func settle() { visibility = coversPage && selection != nil ? .detailOnly : .all }
+}
+
+private struct Position: Equatable {
+    var column: NavigationSplitViewColumn
+    var depth: Int
+}
+
+private extension View {
+    /// iOS has a vertical bar, and a way to ask about it, from 27.1 on.
+    @ViewBuilder func readsVerticalBar(isCompact: Bool) -> some View {
+        if #available(iOS 27.1, *) { modifier(VerticalBarReader(isCompact: isCompact)) } else { self }
+    }
+}
+
+@available(iOS 27.1, *)
+private struct VerticalBarReader: ViewModifier {
+    let isCompact: Bool
+    @Environment(\.toolbarVerticalEdge) private var edge
+
+    func body(content: Content) -> some View { content.environment(\.hasVerticalBar, isCompact && edge != nil) }
 }

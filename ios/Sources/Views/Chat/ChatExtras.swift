@@ -95,6 +95,25 @@ struct JobOutputView: View {
     }
 }
 
+/// A folder or file further in, as a navigation stack keeps it.
+private struct FilePage: Hashable {
+    var scopeID: String
+    var entry: FileListView.Entry
+}
+
+extension View {
+    /// What the rows of a `FileListView` open. Goes on the first page of its stack.
+    func fileDestinations() -> some View {
+        navigationDestination(for: FilePage.self) { page in
+            if page.entry.isDirectory {
+                FileListView(scopeID: page.scopeID, path: page.entry.path, title: page.entry.name)
+            } else {
+                FilePreview(scopeID: page.scopeID, entry: page.entry)
+            }
+        }
+    }
+}
+
 struct FileListView: View {
     let scopeID: String
     let path: String
@@ -114,9 +133,7 @@ struct FileListView: View {
     var body: some View {
         LoadingView(id: path) { try await load() } content: { entries in
             List(matches ?? entries) { entry in
-                NavigationLink {
-                    if entry.isDirectory { FileListView(scopeID: scopeID, path: entry.path, title: entry.name) } else { FilePreview(scopeID: scopeID, entry: entry) }
-                } label: {
+                NavigationLink(value: FilePage(scopeID: scopeID, entry: entry)) {
                     HStack {
                         Label {
                             VStack(alignment: .leading, spacing: 2) {

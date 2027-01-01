@@ -9,8 +9,8 @@ configFiles:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "1.1.2"
-    CURRENT_PROJECT_VERSION: 22
+    MARKETING_VERSION: "1.2.0"
+    CURRENT_PROJECT_VERSION: 23
     CODE_SIGN_STYLE: Automatic
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     GCC_TREAT_WARNINGS_AS_ERRORS: YES
@@ -28,6 +28,7 @@ targets:
       - Resources
     dependencies:
       - target: DSHRemoteNotifications
+      - target: DSHRemoteLiveActivities
     entitlements:
       path: Config/App.entitlements
       properties:
@@ -61,6 +62,7 @@ targets:
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         NSCameraUsageDescription: The camera scans the pairing code that DSH shows on your computer.
         NSLocalNetworkUsageDescription: DSH Remote connects directly to DSH on your computer over your network.
+        NSSupportsLiveActivities: true
         ITSAppUsesNonExemptEncryption: false
         CFBundleURLTypes:
           - CFBundleURLName: $(PRODUCT_BUNDLE_IDENTIFIER).pair
@@ -70,7 +72,7 @@ targets:
     platform: iOS
     sources:
       - Notifications
-      - Shared
+      - Shared/PushKeys.swift
       - path: Resources/PrivacyInfo.xcprivacy
     entitlements:
       path: Config/Notifications.entitlements
@@ -91,6 +93,34 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID).notifications
+        SKIP_INSTALL: YES
+  DSHRemoteLiveActivities:
+    type: app-extension
+    platform: iOS
+    sources:
+      - LiveActivities
+      - Shared
+      - path: Sources/Views/Shared/Theme.swift
+      - path: Resources/Assets.xcassets
+      - path: Resources/PrivacyInfo.xcprivacy
+    entitlements:
+      path: Config/LiveActivities.entitlements
+      properties:
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)$(APP_BUNDLE_ID).push
+    info:
+      path: LiveActivities/Info.plist
+      properties:
+        CFBundleDisplayName: DSH Remote
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        AppIdentifierPrefix: $(AppIdentifierPrefix)
+        AppGroupBase: $(APP_BUNDLE_ID)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID).activities
         SKIP_INSTALL: YES
   DSHRemoteTests:
     type: bundle.unit-test

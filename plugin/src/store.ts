@@ -15,6 +15,18 @@ export interface PushTarget {
   readonly events: { readonly input: boolean; readonly finished: boolean; readonly schedule: boolean }
 }
 
+/** Where one phone's Live Activity updates for one chat go, and the key only it and this Mac have. */
+export interface ActivityTarget {
+  readonly chat: string
+  readonly relay: string
+  readonly address: string
+  readonly key: string
+  /** Unix seconds when the phone started the activity. */
+  readonly startedAt: number
+  /** ActivityKit's unique activity.id, when the phone supplied it. */
+  readonly activity?: string
+}
+
 export interface PairedDevice {
   readonly id: string
   /** Base64 SPKI of the phone's P-256 signing key. The private half never leaves the phone. */
@@ -24,6 +36,8 @@ export interface PairedDevice {
   readonly pairedAt: number
   lastSeenAt: number
   push?: PushTarget
+  /** Live Activity registrations, one per chat. Never shown in bridge/status. */
+  activity?: ActivityTarget[]
 }
 
 interface Identity extends TlsIdentity {
@@ -79,6 +93,35 @@ export class BridgeStore {
     if (push === undefined) delete device.push
     else device.push = push
     this.save()
+  }
+
+  /** Remember or replace this phone's activity token for one chat. */
+  setActivity(id: string, target: ActivityTarget): void {
+    const device = this.devices.get(id)
+    if (device === undefined) return
+    device.activity = [...(device.activity ?? []).filter(entry => entry.chat !== target.chat), target]
+    this.save()
+  }
+
+  /**
+   * Forget this phone's activity token for one chat. With `match`, only the exact target
+   * snapshot (or activity generation) is forgotten, never a newer replacement.
+   */
+  removeActivity(id: string, chat: string, match?: { readonly address?: string; readonly startedAt?: number; readonly activity?: string }): boolean {
+    const device = this.devices.get(id)
+    if (device === undefined || device.activity === undefined) return false
+    const kept = device.activity.filter(entry => {
+      if (entry.chat !== chat) return true
+      if (match?.address !== undefined && entry.address !== match.address) return true
+      if (match?.startedAt !== undefined && entry.startedAt !== match.startedAt) return true
+      if (match?.activity !== undefined && entry.activity !== match.activity) return true
+      return false
+    })
+    if (kept.length === device.activity.length) return false
+    if (kept.length === 0) delete device.activity
+    else device.activity = kept
+    this.save()
+    return true
   }
 
   remove(id: string): boolean {

@@ -1,7 +1,8 @@
 # DSH Remote push relay
 
-A small Cloudflare Worker that passes encrypted alerts from a paired computer to
-Apple's push service, so the app can tell you when a chat needs you.
+A small Cloudflare Worker that passes encrypted alerts and Live Activity updates
+from a paired computer to Apple's push service, so the app can tell you when a
+chat needs you and keep its Live Activity current.
 
 It holds the app's push key, which cannot ship in a public plug-in. It keeps no
 logs and no list of devices:
@@ -11,6 +12,21 @@ logs and no list of devices:
 - The host posts an alert to `/v1/push`. The text is encrypted with a key that only
   that computer and iPhone have, so the relay and Apple cannot read it. The app's
   notification extension decrypts it on the device.
+- The host posts a Live Activity state to `/v1/activity` as
+  `{address, state, event, timestamp}`: `address` from `/v1/register`, `state` the
+  encrypted ActivityKit content state as base64 (at most 3200 characters),
+  `event` either `update` or `end`, and `timestamp` an integer in Unix seconds.
+  The relay sends it to the token inside `address` with
+  `apns-push-type: liveactivity`, topic
+  `<bundle-id>.push-type.liveactivity`, priority 10, and a five-minute
+  expiration. The payload is only `aps` with `timestamp`, `event`, and
+  `content-state: {sealed: state}`; an `end` also carries `dismissal-date` 300
+  seconds after `timestamp`. No plaintext title, chat, or host is sent, and no
+  alert is shown.
+
+Both push endpoints validate the payload before opening the address,
+rate-limit pushes per address, and return `410` when Apple reports the token as
+unregistered or invalid for the topic.
 
 Running your own needs an Apple push key for your own build of the app:
 

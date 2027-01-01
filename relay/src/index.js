@@ -1,18 +1,21 @@
 import { DurableObject } from 'cloudflare:workers'
 
 /**
- * Passes encrypted alerts from a paired Mac to Apple's push service.
+ * Passes encrypted alerts and Live Activity states from a paired Mac to Apple's push service.
  *
  * It holds the app's push key, which cannot ship in a public plug-in, and nothing about
  * anyone who uses it. A device's push token is sealed into an address that only this relay
- * can open; the Mac keeps the address, so there is no table of devices here. Alerts arrive
- * encrypted with a key that only the Mac and the iPhone have.
+ * can open; the Mac keeps the address, so there is no table of devices here. Alerts and
+ * activity states arrive encrypted with a key that only the Mac and the iPhone have.
  */
 
 const MAX_BODY = 6_000
 const MAX_ALERT = 3_200
+const MAX_STATE = 3_200
+// Live Activity updates are only useful while they are current.
+const ACTIVITY_LIFETIME = 300
 const HOSTS = { production: 'https://api.push.apple.com', sandbox: 'https://api.sandbox.push.apple.com' }
-const PATHS = { '/v1/register': register, '/v1/push': push }
+const PATHS = { '/v1/register': register, '/v1/push': push, '/v1/activity': activity }
 
 export default {
   async fetch(request, env) {
@@ -41,8 +44,45 @@ async function register(body, request, env) {
 /** Send one encrypted alert to an address this relay issued. */
 async function push(body, _request, env) {
   const { address, alert, collapse } = body
-  if (typeof alert !== 'string' || alert.length > MAX_ALERT || !/^[A-Za-z0-9+/]+=*$/.test(alert)) return reply(400, 'bad-request')
+  if (!isSealed(alert, MAX_ALERT)) return reply(400, 'bad-request')
   if (collapse !== undefined && (typeof collapse !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(collapse))) return reply(400, 'bad-request')
+  return send(env, address, {
+    'apns-topic': env.APNS_TOPIC,
+    'apns-push-type': 'alert',
+    'apns-priority': '10',
+    // An alert about a waiting chat is no use a day later.
+    'apns-expiration': String(Math.floor(Date.now() / 1000) + 86_400),
+    ...(collapse && { 'apns-collapse-id': collapse }),
+  }, {
+    // The app replaces this text with the decrypted alert before iOS shows it.
+    aps: { alert: { 'loc-key': 'PUSH_FALLBACK' }, sound: 'default', 'mutable-content': 1 },
+    e: alert,
+  })
+}
+
+/** Send one encrypted Live Activity state to an address this relay issued. */
+async function activity(body, _request, env) {
+  const { address, state, event, timestamp } = body
+  if (!isSealed(state, MAX_STATE)) return reply(400, 'bad-request')
+  if (event !== 'update' && event !== 'end') return reply(400, 'bad-request')
+  if (!Number.isSafeInteger(timestamp) || timestamp < 0 || timestamp > Number.MAX_SAFE_INTEGER - ACTIVITY_LIFETIME) return reply(400, 'bad-request')
+  return send(env, address, {
+    'apns-topic': `${env.APNS_TOPIC}.push-type.liveactivity`,
+    'apns-push-type': 'liveactivity',
+    'apns-priority': '10',
+    'apns-expiration': String(Math.floor(Date.now() / 1000) + ACTIVITY_LIFETIME),
+  }, {
+    aps: {
+      timestamp,
+      event,
+      'content-state': { sealed: state },
+      ...(event === 'end' && { 'dismissal-date': timestamp + ACTIVITY_LIFETIME }),
+    },
+  })
+}
+
+/** Opens an address, charges its own rate limit, and hands one payload to Apple. */
+async function send(env, address, headers, payload) {
   const opened = await open(env, address)
   if (!opened) return reply(403, 'bad-address')
   const [environment, token] = opened.split(':')
@@ -54,15 +94,9 @@ async function push(body, _request, env) {
     method: 'POST',
     headers: {
       authorization: `bearer ${await env.SIGNER.get(env.SIGNER.idFromName('signer')).token()}`,
-      'apns-topic': env.APNS_TOPIC,
-      'apns-push-type': 'alert',
-      'apns-priority': '10',
-      // An alert about a waiting chat is no use a day later.
-      'apns-expiration': String(Math.floor(Date.now() / 1000) + 86_400),
-      ...(collapse && { 'apns-collapse-id': collapse }),
+      ...headers,
     },
-    // The app replaces this text with the decrypted alert before iOS shows it.
-    body: JSON.stringify({ aps: { alert: { 'loc-key': 'PUSH_FALLBACK' }, sound: 'default', 'mutable-content': 1 }, e: alert }),
+    body: JSON.stringify(payload),
   })
   if (response.ok) return reply(200)
   const { reason } = await response.json().catch(() => ({}))
@@ -125,6 +159,7 @@ async function readJSON(request) {
 }
 
 const digest = async (text) => url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))))
+const isSealed = (value, max) => typeof value === 'string' && value.length <= max && /^[A-Za-z0-9+/]+=*$/.test(value)
 const bytes = (base64) => Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))
 const url = (data) => btoa(String.fromCharCode(...data)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '')
 const reply = (status, error) => Response.json(error ? { error } : { ok: true }, { status })

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { createGateway, outsideReload, type HostContext, type RpcHandler } from './host.ts'
 import { BridgeServer } from './server.ts'
 import { BridgeStore } from './store.ts'
-import { watch } from './push.ts'
+import { watch, watchActivity } from './push.ts'
 
 export const name = 'remote-bridge'
 export const inject = ['connection', 'typertGateway']
@@ -19,12 +19,19 @@ const VERSION = (JSON.parse(readFileSync(new URL('../package.json', import.meta.
 export function apply(ctx: HostContext, config: Config = {}): void {
   const port = config.port ?? 7878
   if (!Number.isInteger(port) || port < 0 || port > 65_535) throw new Error('remote-bridge: config.port must be 0-65535')
-  const server = outsideReload(ctx, () => new BridgeServer(new BridgeStore(), createGateway(ctx), {
-    port, host: config.host ?? '0.0.0.0', version: VERSION,
-    log: message => { ctx.logger?.info(`remote-bridge: ${message}`) },
-  }))
+  const { store, gateway, server } = outsideReload(ctx, () => {
+    const store = new BridgeStore()
+    const gateway = createGateway(ctx)
+    const server = new BridgeServer(store, gateway, {
+      port, host: config.host ?? '0.0.0.0', version: VERSION,
+      log: message => { ctx.logger?.info(`remote-bridge: ${message}`) },
+    })
+    return { store, gateway, server }
+  })
   ctx.effect(() => () => server.close(), 'remote-bridge: phone listener')
   watch(ctx, alert => { void server.alert(alert).catch(() => {}) })
+  watchActivity(ctx, gateway, event => { void server.activity(event).catch(() => {}) }, Date.now, () =>
+    store.list().some(device => (device.activity?.length ?? 0) > 0))
 
   const handler: RpcHandler = async (endpoint, payload, _signal, peer) => {
     if (peer.principal.kind !== 'owner') {

@@ -77,9 +77,29 @@ final class Notifications {
         ]
     }
 
+    /// ActivityKit has one token per activity; alerts remain controlled separately by `isOn`.
+    func activityRequest(for host: String, chat: String, token: String, startedAt: Int, id: String) async -> JSON? {
+        guard isAvailable, let key = PushKeys.key(for: host), let address = await address(for: token) else { return nil }
+        return [
+            "chat": JSON(chat), "relay": JSON(relay), "address": JSON(address),
+            "key": JSON(key.base64EncodedString()), "startedAt": JSON(startedAt), "activity": JSON(id),
+        ]
+    }
+
     private func registeredAddress() async -> String? {
         if let address { return address }
-        guard let token, let url = URL(string: relay)?.appending(path: "v1/register") else { return nil }
+        guard let token else { return nil }
+        guard let found = await address(for: token) else {
+            problem = String(localized: "The notification service could not be reached. It will be tried again.")
+            return nil
+        }
+        problem = nil
+        address = found
+        return found
+    }
+
+    private func address(for token: String) async -> String? {
+        guard let url = URL(string: relay)?.appending(path: "v1/register") else { return nil }
         var request = URLRequest(url: url, timeoutInterval: 15)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "content-type")
@@ -89,23 +109,19 @@ final class Notifications {
         let environment = "production"
         #endif
         request.httpBody = try? JSONEncoder().encode(["token": token, "environment": environment])
-        guard let (data, _) = try? await URLSession.shared.data(for: request),
-              let found = try? JSONDecoder().decode([String: String].self, from: data)["address"] else {
-            problem = String(localized: "The notification service could not be reached. It will be tried again.")
-            return nil
-        }
-        problem = nil
-        address = found
-        return found
+        guard let (data, _) = try? await URLSession.shared.data(for: request) else { return nil }
+        return try? JSONDecoder().decode([String: String].self, from: data)["address"]
     }
 }
 
 /// Receives the device token and taps on alerts.
-final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+@MainActor final class AppDelegate: NSObject, UIApplicationDelegate, @preconcurrency UNUserNotificationCenterDelegate {
     weak var model: AppModel?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
-        UNUserNotificationCenter.current().delegate = self
+        let center = UNUserNotificationCenter.current()
+        center.delegate = self
+        center.setNotificationCategories([PushApproval.definition()])
         Notifications.shared.start()
         return true
     }
@@ -118,17 +134,51 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         Notifications.shared.failed(error)
     }
 
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping @Sendable (UNNotificationPresentationOptions) -> Void) {
         let info = notification.request.content.userInfo
         let (host, chat) = (info["host"] as? String, info["chat"] as? String)
         // Not for the chat that is already on screen.
-        let isOnScreen = await MainActor.run { model?.isShowing(chat: chat, on: host) == true }
-        return isOnScreen ? [] : [.banner, .sound, .list]
+        let failure = info[PushApproval.failureKey] as? Bool == true
+        let isOnScreen = !failure && model?.isShowing(chat: chat, on: host) == true
+        completionHandler(isOnScreen ? [] : [.banner, .sound, .list])
     }
 
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping @Sendable () -> Void) {
         let info = response.notification.request.content.userInfo
-        guard let host = info["host"] as? String, let chat = info["chat"] as? String else { return }
-        await MainActor.run { model?.show(chat: chat, on: host) }
+        let host = info["host"] as? String
+        let chat = info["chat"] as? String
+        let approval = info[PushApproval.userInfoKey] as? String
+        let action = response.actionIdentifier
+        let identifier = response.notification.request.identifier
+        Task { @MainActor in
+            // UIKit finishes a background notification launch on the thread that calls this completion.
+            defer { completionHandler() }
+            guard let host, let chat else { return }
+            if let outcome = PushApproval.outcome(for: action) {
+                if let approval, let model {
+                    do { try await model.answerApproval(approval, on: host, outcome: outcome) }
+                    catch { await approvalFailed(host: host, chat: chat) }
+                } else {
+                    await approvalFailed(host: host, chat: chat)
+                }
+                UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [identifier])
+                return
+            }
+            guard action == UNNotificationDefaultActionIdentifier else { return }
+            model?.show(chat: chat, on: host)
+        }
+    }
+
+    /// A failed background action remains visible without leaving stale approval buttons behind.
+    @MainActor private func approvalFailed(host: String, chat: String) async {
+        let content = UNMutableNotificationContent()
+        content.title = String(localized: "Approval not sent")
+        content.body = String(localized: "The request expired or the computer could not be reached. Open the chat to check its status.")
+        content.threadIdentifier = chat
+        content.userInfo = ["host": host, "chat": chat, PushApproval.failureKey: true]
+        let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+        try? await UNUserNotificationCenter.current().add(request)
     }
 }

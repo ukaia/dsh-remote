@@ -33,14 +33,15 @@ struct MacView: View {
     @Environment(\.horizontalSizeClass) private var width
 
     var body: some View {
-        TwoColumns(selection: $router.place, needsRoom: $router.isShowingActivity) {
+        TwoColumns(selection: $router.place, needsRoom: $router.isShowingActivity, depth: router.placePath.count) {
             Sidebar(selection: $router.place)
         } detail: {
             Group {
                 switch router.place {
                 case .chat(let route): ChatScreen(session: session, route: route).id(route)
-                case .files(let id): ProjectFiles(projectID: id).id(id)
-                case .schedules: NavigationStack { SchedulesView().listButton() }
+                case .files(let id): NavigationStack(path: $router.placePath) { ProjectFiles(projectID: id) }.id(id)
+                case .schedules:
+                    NavigationStack(path: $router.placePath) { SchedulesView().navigationTitle("Schedules").navigationBarTitleDisplayMode(.inline) }
                 case nil: Color.clear.emptyCanvas()
                 }
             }

@@ -79,6 +79,7 @@ streams, and adds:
 | `bridge/providerAccount {provider,range?,refresh?}` | Sanitized provider balance and usage history. `range` is `24h`, `7d` (default) or `30d`. Only a supported adapter (Ollama Cloud or DeepSeek) is queried; unknown and local-only routes answer `unsupported`. No credential or raw provider response is returned. |
 | `bridge/approve {id}`, `bridge/deny {id}` | Answer a device that is waiting to be let in |
 | `bridge/push {relay,address,key,events,muted}` | Where this phone's alerts go, and project folders to keep quiet; `{}` turns them off |
+| `bridge/activity {chat,relay,address,key,startedAt,activity}` | Register or replace one chat's Live Activity token and ActivityKit generation id; `{chat,startedAt,activity}` unregisters only that generation |
 | `bridge/instructions {path}`, `bridge/saveInstructions {path,text}` | A project folder's `AGENTS.md` (or `CLAUDE.md`) |
 
 ## Alerts
@@ -90,7 +91,44 @@ address it got back, a random 32-byte key, and which of `input`, `finished` and
 of `{"t": title, "b": body, "c": chat id, "h": host id}`. The app's notification
 extension decrypts it on the device.
 
+An approval alert additionally carries `{"k":"approval","r":request id}`. The
+plug-in puts the same random, opaque ID in the original approval event's
+`dshRemoteApprovalId` field before DSH forwards that event. After decrypting, the
+notification service selects the native approval category with **Allow Once** and
+**Deny** actions; both require an unlocked device. The app reconnects directly to
+the paired computer, waits briefly for its new `$events` stream to replay the exact
+matching request, and sends the existing `$events/result` outcome `allowed-once` or
+`rejected` with that stream's fresh client ID. It never chooses a request by chat ID
+or arrival order. A missing, expired, or already-answered request cannot be answered
+by this path; an unreachable computer or missing request produces a plain failure
+notification without approval actions. The relay payload and endpoints do not change.
+User-question and new-device pairing alerts do not use these actions.
+
 For a successful longer reply, `body` is the turn's last text answer, with
 whitespace collapsed and the existing 400-character cap applied by the host. If
 the turn has no text answer, it falls back to `Finished.` Reasoning is never
 included. Failed replies and scheduled tasks keep their status messages.
+
+## Live Activities
+
+While the app is in the foreground, starting a turn also starts a Live Activity for
+that chat when the person and build allow it. The app registers the activity's own
+ActivityKit token through `/v1/register` and gives the host computer the sealed
+address, the chat id, the per-computer encryption key, and the activity's Unix start
+time. Registrations survive a plug-in restart and are removed when the activity ends,
+is dismissed, or is unregistered.
+
+On a state change, the host posts `{address, state, event, timestamp}` to
+`<relay>/v1/activity`. `state` is base64 AES-256-GCM (nonce, ciphertext, tag) of:
+
+```
+{"t": title, "s": status, "b": start time, "c": chat id, "h": host id}
+```
+
+`status` is `working`, `waiting`, `finished`, or `failed`. The first two use an
+`update` event; the final two use `end`. The relay and Apple receive only the opaque
+address, timing and lifecycle metadata, and `content-state: {"sealed": state}`. The
+widget extension authenticates and decrypts the state on the device, including its
+host and chat binding. Final activities remain for five minutes before dismissal.
+
+Tapping an activity opens `dshremote://chat?host=<host id>&chat=<chat id>`.

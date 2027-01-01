@@ -39,13 +39,11 @@ struct ProjectFiles: View {
     @Environment(MacSession.self) private var session
 
     var body: some View {
-        NavigationStack {
-            // DSH reads a folder through one of the chats in it.
-            if let project = session.projects.first(where: { $0.id == projectID }), let chat = session.chatsByProject[projectID]?.first {
-                FileListView(scopeID: chat.id, path: project.path, title: project.title).listButton()
-            } else {
-                ContentUnavailableView("No files to show", systemImage: "folder").emptyCanvas().listButton()
-            }
+        // DSH reads a folder through one of the chats in it.
+        if let project = session.projects.first(where: { $0.id == projectID }), let chat = session.chatsByProject[projectID]?.first {
+            FileListView(scopeID: chat.id, path: project.path, title: project.title).fileDestinations()
+        } else {
+            ContentUnavailableView("No files to show", systemImage: "folder").emptyCanvas()
         }
     }
 }

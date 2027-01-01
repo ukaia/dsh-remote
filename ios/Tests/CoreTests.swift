@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import Testing
+import UserNotifications
 @testable import DSHRemote
 
 @Suite("Pairing link") struct PairingLinkTests {
@@ -94,9 +95,47 @@ import Testing
         let plain = try AES.GCM.open(box, using: SymmetricKey(data: Data(repeating: 7, count: 32)))
         let alert = try JSONDecoder().decode(PushAlert.self, from: plain)
         #expect([alert.title, alert.body, alert.chat, alert.host] == ["Title", "Needs you.", "s1", "host"])
+        #expect(alert.approvalID == nil)
     }
 
     @Test func showsTheSameApprovalCode() {
         #expect(approvalCode(for: Data(repeating: 1, count: 91)) == "535120")
+    }
+}
+
+@Suite("Approval notifications") struct ApprovalNotificationTests {
+    @Test func actionsRequireUnlockAndUseExistingOutcomes() {
+        let category = PushApproval.definition()
+        #expect(category.identifier == PushApproval.category)
+        #expect(category.actions.map(\.identifier) == [PushApproval.denyAction, PushApproval.allowAction])
+        #expect(category.actions.map(\.title) == ["Deny", "Allow Once"])
+        #expect(category.actions.allSatisfy { $0.options.contains(.authenticationRequired) })
+        #expect(category.actions.allSatisfy { !$0.options.contains(.foreground) })
+        #expect(PushApproval.outcome(for: PushApproval.allowAction) == "allowed-once")
+        #expect(PushApproval.outcome(for: PushApproval.denyAction) == "rejected")
+        #expect(PushApproval.outcome(for: UNNotificationDefaultActionIdentifier) == nil)
+    }
+
+    @Test func onlyACompleteApprovalAlertGetsActions() throws {
+        let approval = try JSONDecoder().decode(PushAlert.self, from: Data(#"{"t":"Chat","b":"Approve?","c":"s1","h":"host","k":"approval","r":"request-1"}"#.utf8))
+        #expect(approval.approvalID == "request-1")
+        let question = try JSONDecoder().decode(PushAlert.self, from: Data(#"{"t":"Chat","b":"Question","c":"s1","h":"host","r":"request-2"}"#.utf8))
+        #expect(question.approvalID == nil)
+    }
+
+    @MainActor @Test func anActionSelectsItsOriginalApprovalNotTheNewestRequest() throws {
+        let frame: JSON = [
+            "eventId": "event-1", "agentId": "helper-chat", "event": "approval/request",
+            "request": ["toolName": "bash", "reason": "Allow", "dshRemoteApprovalId": "notification-1"],
+        ]
+        let original = try #require(MacSession.request(frame))
+        #expect(original.notificationID == "notification-1")
+        #expect(original.id == "event-1")
+        let newer = PendingRequest(id: "event-2", chatID: "chat", callID: nil,
+                                   kind: .approval(tool: "bash", reason: "Allow"), notificationID: "notification-2")
+        #expect(MacSession.notificationRequest("notification-1", in: [newer, original]) == original)
+        #expect(MacSession.notificationRequest("missing", in: [newer, original]) == nil)
+        let question = PendingRequest(id: "event-3", chatID: "chat", callID: nil, kind: .questions([]), notificationID: "notification-1")
+        #expect(MacSession.notificationRequest("notification-1", in: [question]) == nil)
     }
 }

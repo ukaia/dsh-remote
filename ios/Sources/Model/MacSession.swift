@@ -42,6 +42,8 @@ struct PendingRequest: Identifiable, Hashable, Sendable {
     /// The tool call that asked, used to show its command.
     var callID: String?
     var kind: Kind
+    /// Opaque identity shared only with this plug-in's encrypted approval alert.
+    var notificationID: String? = nil
 }
 
 struct ModelGroup: Identifiable, Hashable, Sendable {
@@ -162,6 +164,9 @@ final class MacSession: Identifiable {
         loop?.cancel()
         loop = nil
         permissionAttempt += 1
+        clientID = ""
+        requests.removeAll()
+        joiners.removeAll()
         let open = connection
         connection = nil
         if let open { Task { await open.close() } }
@@ -206,6 +211,7 @@ final class MacSession: Identifiable {
                 await serve(link)
                 if Task.isCancelled { return }
                 connection = nil
+                clientID = ""
                 status = .connecting
             } catch let error as BridgeError {
                 if Task.isCancelled { return }
@@ -238,7 +244,13 @@ final class MacSession: Identifiable {
 
     private func serve(_ link: BridgeConnection) async {
         await withTaskGroup(of: Void.self) { group in
-            group.addTask { await self.follow(link, "$events") { self.receive(event: $0) } }
+            group.addTask {
+                await self.follow(link, "$events") { frame in
+                    // Late frames from a stopped generation cannot repopulate pending requests.
+                    guard self.connection === link else { return }
+                    self.receive(event: frame)
+                }
+            }
             group.addTask { await self.follow(link, "workspace/follow") { self.receive(workspace: $0) } }
             group.addTask { await self.follow(link, "sessionStatus/follow") { self.receive(status: $0) } }
             group.addTask {
@@ -251,8 +263,11 @@ final class MacSession: Identifiable {
             _ = await link.waitUntilClosed()
             group.cancelAll()
         }
-        requests.removeAll()
-        joiners.removeAll()
+        // A stopped connection must not erase requests replayed to its replacement.
+        if connection === link {
+            requests.removeAll()
+            joiners.removeAll()
+        }
     }
 
     private func receive(joiners list: JSON) {
@@ -386,6 +401,7 @@ final class MacSession: Identifiable {
         chats = next
         listReceived = true
         arrange()
+        LiveActivities.shared.reconcile(self)
     }
 
     private func receive(control frame: JSON) {
@@ -396,11 +412,13 @@ final class MacSession: Identifiable {
                 for (key, value) in entry["values"].object { chat.apply(key: key, value: value) }
             }
             arrange()
+            LiveActivities.shared.reconcile(self)
         case "projection":
             guard let chat = frame.sessionId.string.flatMap({ chats[$0] }) else { return }
             let wasBlank = chat.isBlank
             for change in frame.changes.array { change.key.string.map { chat.apply(key: $0, value: change.val) } }
             if chat.isBlank != wasBlank { arrange() }
+            LiveActivities.shared.update(chat, in: self)
         default: break
         }
     }
@@ -410,7 +428,10 @@ final class MacSession: Identifiable {
         for state in states {
             guard let id = state.sessionId.string else { continue }
             statuses[id] = state
-            chats[id]?.apply(status: state)
+            if let chat = chats[id] {
+                chat.apply(status: state)
+                LiveActivities.shared.update(chat, in: self)
+            }
         }
     }
 
@@ -451,7 +472,10 @@ final class MacSession: Identifiable {
             guard let request = Self.request(frame) else { return }
             requests.removeAll { $0.id == request.id }
             requests.append(request)
-        case "cancel": requests.removeAll { $0.id == frame.eventId.string }
+            LiveActivities.shared.requestsChanged(in: self)
+        case "cancel":
+            requests.removeAll { $0.id == frame.eventId.string }
+            LiveActivities.shared.requestsChanged(in: self)
         case "emit": receive(notice: frame.event.string ?? "", frame.args.array)
         default: break
         }
@@ -466,17 +490,24 @@ final class MacSession: Identifiable {
             chat.apply(summary: summary)
             chats[id] = chat
             arrange()
+            LiveActivities.shared.update(chat, in: self, begin: chat.isRunning)
         case "api-session/removed":
             guard let id else { return }
             chats[id] = nil
             arrange()
+            LiveActivities.shared.remove(chat: id, in: self)
         case "api-session/status":
-            if let id, let running = arguments.last?.bool { chats[id]?.setRunning(running) }
+            if let id, let running = arguments.last?.bool, let chat = chats[id] {
+                let wasRunning = chat.isRunning
+                chat.setRunning(running)
+                LiveActivities.shared.update(chat, in: self, begin: running && !wasRunning)
+            }
         case "api-session/activity":
             guard let id, let date = arguments.last?.date else { return }
             chats[id]?.setUpdated(date)
             arrange()
-        case "llm/models-updated", "permission-presets/catalog-changed", "settings/document-updated":
+        // `adapters-updated` says a provider was added or removed, and `reference-updated` that a key was.
+        case "llm/adapters-updated", "llm/models-updated", "credentials/reference-updated", "permission-presets/catalog-changed", "settings/document-updated":
             settingsRevision += 1
             if let connection { Task { await loadCatalogs(connection) } }
         default:
@@ -484,13 +515,15 @@ final class MacSession: Identifiable {
         }
     }
 
-    private static func request(_ frame: JSON) -> PendingRequest? {
+    static func request(_ frame: JSON) -> PendingRequest? {
         guard let id = frame.eventId.string, let chatID = frame.agentId.string else { return nil }
         let request = frame.request
         switch frame.event.string {
         case "approval/request":
             let reason = request.displayReason.localized ?? request.reason.string ?? "DSH needs your permission to continue."
-            return PendingRequest(id: id, chatID: chatID, callID: request.callId.string, kind: .approval(tool: request.toolName.string ?? "tool", reason: reason))
+            return PendingRequest(id: id, chatID: chatID, callID: request.callId.string,
+                                  kind: .approval(tool: request.toolName.string ?? "tool", reason: reason),
+                                  notificationID: request.dshRemoteApprovalId.string)
         case "user-questions/request":
             let questions = request.questions.array.enumerated().map { index, question in
                 PendingRequest.Question(
@@ -502,6 +535,15 @@ final class MacSession: Identifiable {
             }
             return PendingRequest(id: id, chatID: chatID, callID: request.callId.string, kind: .questions(questions))
         default: return nil
+        }
+    }
+
+    /// A notification answers its original approval, never whichever request arrived last.
+    static func notificationRequest(_ id: String, in requests: [PendingRequest]) -> PendingRequest? {
+        requests.first { request in
+            guard request.notificationID == id else { return false }
+            if case .approval = request.kind { return true }
+            return false
         }
     }
 
@@ -553,9 +595,28 @@ final class MacSession: Identifiable {
     }
     func requests(for chatID: String) -> [PendingRequest] { requests.filter { $0.chatID == chatID } }
 
-    func answer(_ request: PendingRequest, with value: JSON) async throws {
-        try await call("$events/result", ["clientId": JSON(clientID), "eventId": JSON(request.id), "outcome": ["kind": "result", "value": value]])
+    func answer(_ request: PendingRequest, with value: JSON, timeout: Duration = .seconds(60)) async throws {
+        try await call("$events/result", ["clientId": JSON(clientID), "eventId": JSON(request.id), "outcome": ["kind": "result", "value": value]], timeout: timeout)
         requests.removeAll { $0.id == request.id }
+        LiveActivities.shared.requestsChanged(in: self)
+    }
+
+    /// A background action may arrive before a fresh event stream has replayed its pending request.
+    func answerNotification(_ id: String, with outcome: String, timeout: Duration = .seconds(15)) async throws {
+        reconnect()
+        let deadline = ContinuousClock.now + timeout
+        while !Task.isCancelled {
+            if !clientID.isEmpty, let request = Self.notificationRequest(id, in: requests) {
+                let remaining = min(max(deadline - ContinuousClock.now, .milliseconds(1)), .seconds(5))
+                try await answer(request, with: JSON(outcome), timeout: remaining)
+                return
+            }
+            guard ContinuousClock.now < deadline else {
+                throw BridgeError.failed("The approval expired or the computer could not be reached.")
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        throw CancellationError()
     }
 
     func setPinned(_ pinned: Bool, chatID: String) async throws {

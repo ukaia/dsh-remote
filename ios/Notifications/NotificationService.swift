@@ -11,6 +11,10 @@ final class NotificationService: UNNotificationServiceExtension {
         content.body = alert.body
         content.threadIdentifier = alert.chat
         content.userInfo = ["host": alert.host, "chat": alert.chat]
+        if let approval = alert.approvalID {
+            content.categoryIdentifier = PushApproval.category
+            content.userInfo[PushApproval.userInfoKey] = approval
+        }
         contentHandler(content)
     }
 }

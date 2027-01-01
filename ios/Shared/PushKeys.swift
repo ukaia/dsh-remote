@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import Security
+import UserNotifications
 
 /// One key per paired Mac, shared by the app and its notification extension.
 /// The Mac encrypts each alert with it, so nothing in between can read one.
@@ -43,9 +44,17 @@ struct PushAlert: Decodable {
     var body: String
     var chat: String
     var host: String
+    var kind: String?
+    var request: String?
+
+    /// Only a complete approval alert may offer an action.
+    var approvalID: String? {
+        guard kind == "approval", let request, !request.isEmpty else { return nil }
+        return request
+    }
 
     enum CodingKeys: String, CodingKey {
-        case title = "t", body = "b", chat = "c", host = "h"
+        case title = "t", body = "b", chat = "c", host = "h", kind = "k", request = "r"
     }
 
     /// Opens an alert with whichever paired Mac's key fits it.
@@ -63,5 +72,30 @@ struct PushAlert: Decodable {
             return alert
         }
         return nil
+    }
+}
+
+/// Native actions and their existing DSH approval outcomes.
+enum PushApproval {
+    static let category = "dsh-remote.approval"
+    static let allowAction = "dsh-remote.allow-once"
+    static let denyAction = "dsh-remote.deny"
+    static let userInfoKey = "approval"
+    static let failureKey = "approvalFailure"
+
+    static func definition() -> UNNotificationCategory {
+        UNNotificationCategory(identifier: category, actions: [
+            // Watch Double Tap invokes the first nondestructive action: fail closed.
+            UNNotificationAction(identifier: denyAction, title: String(localized: "Deny"), options: [.authenticationRequired]),
+            UNNotificationAction(identifier: allowAction, title: String(localized: "Allow Once"), options: [.authenticationRequired]),
+        ], intentIdentifiers: [])
+    }
+
+    static func outcome(for action: String) -> String? {
+        switch action {
+        case allowAction: "allowed-once"
+        case denyAction: "rejected"
+        default: nil
+        }
     }
 }

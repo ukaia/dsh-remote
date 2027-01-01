@@ -37,6 +37,13 @@ final class AppModel {
         chatToShow = ChatToShow(host: host, chat: chat)
     }
 
+    func answerApproval(_ id: String, on host: String, outcome: String) async throws {
+        guard let session = sessions.first(where: { $0.id == host }) else {
+            throw BridgeError.failed("This computer is no longer paired with this device.")
+        }
+        try await session.answerNotification(id, with: outcome)
+    }
+
     func isShowing(chat: String?, on host: String?) -> Bool {
         chat != nil && chat == visibleChat && host == selected?.id
     }
@@ -65,7 +72,10 @@ final class AppModel {
 
     private func makeSession(_ mac: SavedMac) -> MacSession {
         let session = MacSession(mac: mac) { [weak self] _ in self?.save() }
-        session.onOnline = { [weak self] in self?.publishAlerts(to: $0) }
+        session.onOnline = { [weak self] in
+            self?.publishAlerts(to: $0)
+            LiveActivities.shared.reconcile($0)
+        }
         return session
     }
 
@@ -91,7 +101,13 @@ final class AppModel {
     }
 
     func open(_ url: URL) {
-        if let link = PairingLink(url: url) { pendingLink = link } else { linkError = "That is not a valid DSH pairing link. Make a new code on your computer and try again." }
+        if let target = ChatActivityLink(url: url) {
+            show(chat: target.chat, on: target.host)
+        } else if let link = PairingLink(url: url) {
+            pendingLink = link
+        } else {
+            linkError = "That is not a valid DSH pairing link. Make a new code on your computer and try again."
+        }
     }
 
     func pair(_ link: PairingLink, extraHost: String? = nil) async throws {
@@ -160,6 +176,7 @@ final class AppModel {
     /// Forgets a Mac here and, when it can be reached, removes this iPhone there.
     func forget(_ session: MacSession) async {
         _ = try? await session.call("bridge/revoke", ["id": JSON(session.mac.deviceID)], timeout: .seconds(4))
+        await LiveActivities.shared.endAll(on: session.id)
         session.stop()
         sessions.removeAll { $0.id == session.id }
         if selectedID == session.id { selectedID = sessions.first?.id }

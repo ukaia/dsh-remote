@@ -51,7 +51,7 @@ struct SchedulesView: View {
         } content: { schedules in
             List(schedules) { schedule in
                 HStack {
-                    NavigationLink { ScheduleHistoryView(schedule: schedule) } label: { VStack(alignment: .leading, spacing: 3) {
+                    NavigationLink(value: schedule) { VStack(alignment: .leading, spacing: 3) {
                         Text(schedule.title)
                         Text(schedule.timing).font(.subheadline).foregroundStyle(.secondary)
                         if schedule.status == "active", let next = schedule.next { Text("Next: \(next, format: .dateTime.weekday().month().day().hour().minute())").font(.footnote).foregroundStyle(.secondary) }
@@ -73,6 +73,7 @@ struct SchedulesView: View {
             .refreshable { revision += 1 }
         }
         .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("New Schedule", systemImage: "plus") { isAdding = true }.disabled(!session.isOnline) } }
+        .navigationDestination(for: Schedule.self) { ScheduleHistoryView(schedule: $0) }
         .sheet(isPresented: $isAdding) { NewScheduleView { revision += 1 } }
         .errorAlert(runner)
     }

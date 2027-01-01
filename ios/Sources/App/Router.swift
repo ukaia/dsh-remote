@@ -27,7 +27,9 @@ enum SidePage: Hashable {
 /// Where one window is. Each window keeps its own.
 @MainActor @Observable
 final class Router {
-    var place: Place? { didSet { if place != oldValue { startedChatID = nil } } }
+    var place: Place? { didSet { if place != oldValue { startedChatID = nil; placePath = NavigationPath() } } }
+    /// How far into the open page one is: a folder in Files, or a schedule's runs.
+    var placePath = NavigationPath()
     /// The new chat the app opens on. It waits without the keyboard.
     private var homeToken = UUID()
     /// The chat a new chat became with its first message.

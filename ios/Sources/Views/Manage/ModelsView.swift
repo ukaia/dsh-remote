@@ -4,19 +4,9 @@ struct ModelsView: View {
     @Environment(MacSession.self) private var session
     @State private var runner = ActionRunner()
     @State private var revision = 0
-    @State private var editing: Provider?
+    @State private var editing: ModelProvider?
     @State private var key = ""
-
-    struct Provider: Identifiable, Hashable {
-        var id: String
-        var name: String
-        /// Where DSH looks up this provider's API key.
-        var reference: String?
-        var hasKey: Bool
-        /// Stored by DSH itself. A key from the Mac's environment can be replaced here but not removed.
-        var isRemovable: Bool
-        var isWritable: Bool
-    }
+    @State private var isAdding = false
 
     private struct Key: Equatable { var local: Int; var remote: Int; var connection: ObjectIdentifier? }
 
@@ -64,15 +54,20 @@ struct ModelsView: View {
                 }
             }
             if session.isOnline {
-                LoadingView(id: Key(local: revision, remote: session.settingsRevision, connection: session.connection.map(ObjectIdentifier.init)), isInList: true) { try await loadProviders() } content: { providers in
+                LoadingView(id: Key(local: revision, remote: session.settingsRevision, connection: session.connection.map(ObjectIdentifier.init)), isInList: true) { try await session.loadProviders().configured } content: { providers in
                     Section {
                         ForEach(providers) { provider in
                             Button { key = ""; editing = provider } label: {
                                 LabeledContent {
-                                    Text(provider.reference == nil ? "Account" : !provider.hasKey ? "No key" : provider.isRemovable ? "Key set" : "Key from your computer")
+                                    switch provider.access {
+                                    case .account: Text("Account")
+                                    case .missing: Text("No key")
+                                    case .stored: Text("Key set")
+                                    case .computer: Text("Key from your computer")
+                                    }
                                 } label: { Text(provider.name).foregroundStyle(Theme.label) }
                             }
-                            .disabled(provider.reference == nil || !provider.isWritable)
+                            .disabled(!provider.acceptsKey)
                             NavigationLink {
                                 ProviderAccountView(provider: provider.id, name: provider.name)
                             } label: {
@@ -90,13 +85,15 @@ struct ModelsView: View {
             }
         }
         .listCanvas()
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Add Provider", systemImage: "plus") { isAdding = true }.disabled(!session.isOnline) } }
+        .sheet(isPresented: $isAdding, onDismiss: { revision += 1 }) { AddProviderView() }
         .alert("API key for \(editing?.name ?? "")", isPresented: Binding { editing != nil } set: { if !$0 { editing = nil } }, presenting: editing) { provider in
             SecureField("Key", text: $key)
             Button("Cancel", role: .cancel) { key = "" }
             Button("Save") { save(provider) }.disabled(key.isEmpty)
-            if provider.isRemovable, let reference = provider.reference {
+            if provider.access == .stored {
                 Button("Remove Key", role: .destructive) {
-                    runner.run { try await session.call("credentials/unset", ["ref": JSON(reference)]); revision += 1 }
+                    runner.run { try await session.call("credentials/unset", ["ref": JSON(provider.keyReference)]); revision += 1 }
                 }
             }
         }
@@ -108,31 +105,12 @@ struct ModelsView: View {
         runner.run { try await session.call("settings/update", ["ns": "agent-default-model", "patch": ["provider": JSON(model.provider), "model": JSON(model.model)]]) }
     }
 
-    private func save(_ provider: Provider) {
-        guard let reference = provider.reference else { return }
+    private func save(_ provider: ModelProvider) {
         let value = key.trimmingCharacters(in: .whitespacesAndNewlines)
         key = ""
         runner.run {
-            try await session.call("credentials/set", ["ref": JSON(reference), "value": JSON(value)])
+            try await session.setKey(value, for: provider)
             revision += 1
-        }
-    }
-
-    private func loadProviders() async throws -> [Provider] {
-        async let configurable = session.call("llm/listConfigurableProviders")
-        async let settings = session.call("settings/describe")
-        let namespaces = try await settings.namespaces.array
-        let rows = try await configurable.array.filter { $0.declared.bool != false }.map { item -> (String, String, String?) in
-            var value = namespaces.first { $0.ns == item.settingsNs }?["value"] ?? .null
-            for part in item.settingsPath.array { value = value[part.string ?? ""] }
-            let id = item.provider.string ?? ""
-            let reference = value.apiKeyEnv.string ?? (id == "deepseek-official" ? "DEEPSEEK_API_KEY" : nil)
-            return (id, item.displayName.localized ?? id, reference)
-        }
-        let states = try await session.call("credentials/describe", ["refs": .array(rows.compactMap { $0.2.map { JSON($0) } })])
-        return rows.map { id, name, reference in
-            let state = reference.map { states[$0] } ?? .null
-            return Provider(id: id, name: name, reference: reference, hasKey: state.configured.bool ?? false, isRemovable: state.source.string == "file", isWritable: state.writable.bool ?? false)
         }
     }
 }

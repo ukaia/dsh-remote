@@ -46,6 +46,14 @@ final class ChatModel: Identifiable {
     private(set) var commands: [SlashCommand] = []
     private(set) var isSending = false
 
+    /// The row that says DSH works, shown until there is something to read.
+    static let workingRow = "working"
+    /// The last row of the transcript, which the screen keeps in view.
+    var newestRow: String? {
+        if isRunning, live.isEmpty { return Self.workingRow }
+        return live.last?.id ?? outgoing.last?.id ?? items.last?.id
+    }
+
     /// Choices made before the chat exists.
     var draftModel: ModelChoice?
     var draftPermission: String?
@@ -79,6 +87,9 @@ final class ChatModel: Identifiable {
 
     /// A message the outline asked the transcript to show.
     var outlineTarget: String?
+    /// An image opened from the transcript. Kept here and not in its row, which a lazy
+    /// stack can drop, or a finished turn replace, while the image is on screen.
+    var openedImage: URL?
     var summary: ChatSummary? { chatID.flatMap { session.chats[$0] } }
     var isRunning: Bool { summary?.isRunning ?? false }
     var model: ModelChoice? { summary?.model ?? draftModel ?? projectDefaults?.model ?? session.defaultModel }
