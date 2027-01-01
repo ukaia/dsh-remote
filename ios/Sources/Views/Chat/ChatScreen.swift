@@ -141,14 +141,20 @@ struct TranscriptView: View {
     /// Marks the end of the chat, so jumps land there whatever the rows above measure.
     private static let end = "end"
 
+    /// Scrolls to the newest row itself, so the lazy stack measures and shows it. A sentinel
+    /// after the stack can sit in space that was only guessed for rows not drawn yet.
+    private func scrollToEnd(_ proxy: ScrollViewProxy) {
+        let target = chat.outgoing.last?.id ?? chat.live.last?.id ?? chat.items.last?.id ?? Self.end
+        proxy.scrollTo(target, anchor: .bottom)
+    }
+
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                // Measured, not lazy: a lazy stack guesses the height of rows it has not
-                // drawn yet, and for a long chat with tall answers those guesses were far too
-                // large. Opening at the bottom then landed in the guessed empty space below
-                // the real rows, and the whole chat looked blank until it was scrolled.
-                VStack(alignment: .leading, spacing: 22) {
+                // Lazy rows, so opening a long chat only draws what is on screen. Anchoring
+                // a lazy stack to the bottom by itself landed in guessed space below the real
+                // rows when answers were tall; the scroll to the last row below does it right.
+                LazyVStack(alignment: .leading, spacing: 22) {
                     if chat.hasMore { EarlierButton(chat: chat, isFollowing: $isFollowing) }
                     let ends = turnEnds
                     ForEach(chat.items) { item in ChatItemView(item: item, chat: chat, runner: runner, endsTurn: ends.contains(item.id)) }
@@ -160,6 +166,8 @@ struct TranscriptView: View {
                 Color.clear.frame(height: 0).id(Self.end).accessibilityHidden(true)
             }
             // Starts over once the messages are there, so the chat opens at its end.
+            // The first layout aims for the bottom; if lazy rows were only guessed, the
+            // scroll to the last row in onChange(of: hasLoaded) puts it in the right place.
             .id(chat.hasLoaded)
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             // The scroll view keeps the end in view itself, as part of layout. Scrolling
@@ -182,7 +190,7 @@ struct TranscriptView: View {
                 if !isAtBottom, !isFollowing, !chat.items.isEmpty {
                     Button("Jump to Latest", systemImage: "arrow.down") {
                         isFollowing = true
-                        withAnimation { proxy.scrollTo(Self.end, anchor: .bottom) }
+                        withAnimation { scrollToEnd(proxy) }
                     }
                     .labelStyle(.iconOnly).buttonStyle(.glass).buttonBorderShape(.circle).padding(.bottom, 10)
                     .transition(.opacity.combined(with: .scale))
@@ -190,14 +198,19 @@ struct TranscriptView: View {
             }
             .animation(.snappy, value: isFollowing)
             .overlay { EmptyTranscript(chat: chat) }
-            // The first guess at the height of the rows can be short enough to fit, and
-            // then the chat opens at its start. One jump, once they are measured.
+            // Opens at the end: once the messages are there, scroll to the last row itself.
+            // Anchoring the first layout to the bottom guessed wrong when rows were tall,
+            // and scrolled past the real rows into empty space; reaching for the last row
+            // makes the lazy stack measure and draw it. A second go catches rows above it
+            // that changed height once they were drawn.
             .onChange(of: chat.hasLoaded, initial: true) {
                 guard chat.hasLoaded else { return }
                 Task {
                     try? await Task.sleep(for: .milliseconds(30))
-                    if isFollowing, !isAtBottom { proxy.scrollTo(Self.end, anchor: .bottom) }
-                    try? await Task.sleep(for: .milliseconds(300))
+                    if isFollowing { scrollToEnd(proxy) }
+                    try? await Task.sleep(for: .milliseconds(120))
+                    if isFollowing { scrollToEnd(proxy) }
+                    try? await Task.sleep(for: .milliseconds(150))
                     hasOpened = true
                 }
             }
@@ -214,7 +227,7 @@ struct TranscriptView: View {
             .onChange(of: chat.outgoing.count) { old, new in
                 guard new > old else { return }
                 isFollowing = true
-                if !isAtBottom { proxy.scrollTo(Self.end, anchor: .bottom) }
+                if !isAtBottom { scrollToEnd(proxy) }
             }
         }
     }
