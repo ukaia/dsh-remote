@@ -4,21 +4,37 @@ import SwiftUI
 // The main screens with made-up chats, so a layout change can be seen without a paired computer.
 // Nothing here is connected: whatever asks the computer for more fails the way it does offline.
 #if DEBUG
-#Preview("Chats", traits: .modifier(PreviewSession())) { PreviewWindow() }
+#Preview("Chats", traits: .modifier(PreviewSession())) {
+    PreviewWindow()
+}
 
-#Preview("Chats — Offline", traits: .modifier(PreviewSession(isOffline: true))) { PreviewWindow() }
+#Preview("Chats — Offline", traits: .modifier(PreviewSession(isOffline: true))) {
+    PreviewWindow()
+}
 
-#Preview("Projects", traits: .modifier(PreviewSession())) { PreviewWindow(sidePath: [.projects]) }
+#Preview("Projects", traits: .modifier(PreviewSession())) {
+    PreviewWindow(sidePath: [.projects])
+}
 
-#Preview("Project", traits: .modifier(PreviewSession())) { PreviewWindow(sidePath: [.projects, .project("garden")]) }
+#Preview("Project", traits: .modifier(PreviewSession())) {
+    PreviewWindow(sidePath: [.projects, .project("garden")])
+}
 
-#Preview("Chat", traits: .modifier(PreviewSession())) { PreviewWindow(chatID: "notes") }
+#Preview("Chat", traits: .modifier(PreviewSession())) {
+    PreviewWindow(chatID: "notes")
+}
 
-#Preview("Chat — Approval", traits: .modifier(PreviewSession())) { PreviewWindow(chatID: "tests") }
+#Preview("Chat — Approval", traits: .modifier(PreviewSession())) {
+    PreviewWindow(chatID: "tests")
+}
 
-#Preview("Settings", traits: .modifier(PreviewSession())) { SettingsSheet() }
+#Preview("Settings", traits: .modifier(PreviewSession())) {
+    SettingsSheet()
+}
 
-#Preview("Models — Offline", traits: .modifier(PreviewSession(isOffline: true))) { NavigationStack { ModelsView() } }
+#Preview("Models — Offline", traits: .modifier(PreviewSession(isOffline: true))) {
+    NavigationStack { ModelsView() }
+}
 
 @MainActor @Observable
 private final class PreviewData {
