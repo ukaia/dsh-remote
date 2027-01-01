@@ -111,6 +111,25 @@ struct ProviderAccount: Identifiable, Hashable, Sendable {
 
     var id: String { provider }
 
+    private init(provider: String, name: String, problem: String) {
+        self.provider = provider
+        self.name = name
+        status = .unsupported
+        checkedAt = nil
+        capabilities = Capabilities()
+        self.problem = problem
+        usageURL = nil
+        topUpURL = nil
+        balance = nil
+        usage = nil
+    }
+
+    /// An older plug-in does not know the provider-account endpoint. Present that
+    /// as unsupported, with an update instruction, rather than a load failure.
+    static func unsupported(provider: String, name: String, problem: String) -> ProviderAccount {
+        ProviderAccount(provider: provider, name: name, problem: problem)
+    }
+
     init?(_ json: JSON) {
         // Provider and status identify the reply; everything else can be absent.
         guard let provider = json.provider.string, !provider.isEmpty,

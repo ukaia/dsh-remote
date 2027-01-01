@@ -1,6 +1,6 @@
 {
   "name": "dsh-remote-bridge",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "Pair the DSH Remote iOS app with this DeepSeek Harness over a private, encrypted connection.",
   "type": "module",
   "main": "./lib/index.js",

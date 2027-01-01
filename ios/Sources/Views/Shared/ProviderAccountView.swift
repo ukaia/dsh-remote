@@ -24,6 +24,8 @@ struct ProviderAccountView: View {
         var attempt = 0
     }
 
+    static let updatePlugInProblem = String(localized: "Update the DSH Remote plug-in on your Mac to see account usage and balances.")
+
     var body: some View {
         List {
             if supportsHistory { rangePicker }
@@ -96,6 +98,10 @@ struct ProviderAccountView: View {
             account = parsed
             error = nil
             supportsHistory = parsed.status == .ready && parsed.capabilities.history
+        } catch BridgeError.remote("bridge/unsupported", _) {
+            account = .unsupported(provider: provider, name: name, problem: Self.updatePlugInProblem)
+            error = nil
+            supportsHistory = false
         } catch is CancellationError {
             return
         } catch {
@@ -392,6 +398,9 @@ struct ProviderAccountSection: View {
             guard !Task.isCancelled else { return }
             account = ProviderAccount(reply)
             error = account == nil ? String(localized: "DSH sent an account reply this app can't read.") : nil
+        } catch BridgeError.remote("bridge/unsupported", _) {
+            account = .unsupported(provider: provider, name: name, problem: ProviderAccountView.updatePlugInProblem)
+            error = nil
         } catch is CancellationError {
         } catch {
             guard !Task.isCancelled else { return }
@@ -402,7 +411,12 @@ struct ProviderAccountSection: View {
     @ViewBuilder private func summary(_ account: ProviderAccount) -> some View {
         switch account.status {
         case .unsupported:
-            Text("Not supported for this provider.").font(.footnote).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Not supported for this provider.").font(.footnote).foregroundStyle(.secondary)
+                if let problem = account.problem {
+                    Text(problem).font(.footnote).foregroundStyle(Theme.tertiaryLabel).lineLimit(2)
+                }
+            }
         case .unavailable:
             VStack(alignment: .leading, spacing: 2) {
                 Text("Account data is unavailable right now.").font(.footnote).foregroundStyle(.secondary)

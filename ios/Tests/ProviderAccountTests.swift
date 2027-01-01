@@ -205,6 +205,16 @@ struct ProviderAccountTests {
         #expect(account.checkedAt == Date(timeIntervalSince1970: 1_790_000_000))
     }
 
+    @MainActor @Test func anOlderPlugInGetsAnUpdateInstructionNotALoadError() {
+        let account = ProviderAccount.unsupported(provider: "ollama", name: "Ollama", problem: ProviderAccountView.updatePlugInProblem)
+        #expect(account.status == .unsupported)
+        #expect(account.checkedAt == nil)
+        #expect(account.capabilities == .init())
+        #expect(account.problem?.contains("Update the DSH Remote plug-in") == true)
+        #expect(account.balance == nil)
+        #expect(account.usage == nil)
+    }
+
     @Test func unavailableCarriesTheProblemAndSafeLinks() throws {
         let account = try #require(account(Self.unavailable))
         #expect(account.status == .unavailable)
