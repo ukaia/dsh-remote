@@ -1,5 +1,6 @@
 /** The parts of DSH's public Host services this plug-in uses, and the adapter over them. */
 import { AsyncLocalStorage } from 'node:async_hooks'
+import type { SessionStorage } from './cost.ts'
 
 export interface PeerScope {
   readonly principal: { readonly kind: string }
@@ -59,6 +60,8 @@ export interface WorkspaceChanges {
 
 export interface HostGateway {
   changes?(): WorkspaceChanges | undefined
+  /** DSH's stored chats. Absent when this DSH keeps none. */
+  sessions?(): SessionStorage | undefined
   openPeer(): PeerScope
   call(endpoint: string, args: object, peer: PeerScope, signal: AbortSignal): Promise<unknown>
   stream(endpoint: string, args: object, uplink: AsyncIterable<unknown>, peer: PeerScope, signal: AbortSignal): Promise<AsyncIterable<unknown>>
@@ -105,6 +108,7 @@ export function createGateway(ctx: HostContext): HostGateway {
     },
     stream: (endpoint, args, uplink, peer, signal) =>
       ctx.typertGateway.wireStream.open(endpoint, { args }, uplink, peer, signal),
+    sessions: () => ctx.get?.('sessionPersistence') as SessionStorage | undefined,
     changes: () => ctx.get?.('workspaceChanges') as WorkspaceChanges | undefined,
     failure: error => ctx.typertGateway.wireStream.failure(error),
     credentials: () => {

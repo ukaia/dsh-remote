@@ -13,6 +13,8 @@ export interface RouteInfo {
   readonly displayName?: string
   readonly baseURL?: string
   readonly apiKeyEnv?: string
+  /** How long the provider is asked to keep prompts cached, when the profile says. */
+  readonly cacheRetention?: string
 }
 
 export type ProviderTarget =
@@ -65,6 +67,7 @@ export async function resolveRoute(gateway: AccountGateway, provider: string, ti
     ...optional('displayName', text(profile?.displayName, 120) ?? text(item?.displayName, 120)),
     ...optional('baseURL', text(profile?.baseURL, MAX_URL_LENGTH) ?? text(item?.defaultBaseURL, MAX_URL_LENGTH)),
     ...optional('apiKeyEnv', text(profile?.apiKeyEnv, MAX_NAME_LENGTH)),
+    ...optional('cacheRetention', text(profile?.cacheRetention, 20)),
   }
 }
 

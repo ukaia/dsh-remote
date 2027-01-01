@@ -11,6 +11,8 @@ import { createDirectory, listDirectories, readInstructions, saveInstructions } 
 import { createVersionCheck } from './dsh.ts'
 import { HostError, type HostGateway } from './host.ts'
 import { computerNoun } from './platform.ts'
+import { CostEstimates } from './cost.ts'
+import { dshPrices, PriceBook, type PriceSource } from './prices.ts'
 import { ProviderAccounts } from './provider-account.ts'
 import { activityChat, activityTarget, chatOf, deliver, deliverActivity, pushTarget, registerActivity, unregisterActivity, type ActivityEvent, type Alert } from './push.ts'
 import { PhoneSession, sameSecret, type AskingDevice } from './session.ts'
@@ -35,6 +37,8 @@ export interface BridgeOptions {
   readonly platform?: NodeJS.Platform
   /** Account lookups; tests may inject one with a scripted network. */
   readonly accounts?: ProviderAccounts
+  /** DSH's own price list unless a test supplies one. */
+  readonly prices?: PriceSource
   /** Activity delivery network and clock; tests may inject scripted ones. */
   readonly post?: typeof fetch
   readonly now?: () => number
@@ -75,6 +79,7 @@ export class BridgeServer {
   private readonly dshVersion = createVersionCheck()
   private readonly waiting = new Map<string, Waiting>()
   private readonly accounts: ProviderAccounts
+  private readonly costs: CostEstimates
 
   constructor(
     private readonly store: BridgeStore,
@@ -83,6 +88,10 @@ export class BridgeServer {
   ) {
     this.platform = options.platform ?? process.platform
     this.accounts = options.accounts ?? new ProviderAccounts({ gateway })
+    this.costs = new CostEstimates({
+      gateway, storage: () => gateway.sessions?.(),
+      prices: new PriceBook(options.prices ?? dshPrices(), { read: () => store.prices(), write: records => store.savePrices(records) }),
+    })
     const { key, cert } = store.identity
     this.server = createServer({ key, cert, minVersion: 'TLSv1.3' }, (_request, response) => {
       response.writeHead(404).end()
@@ -352,6 +361,8 @@ export class BridgeServer {
       case 'bridge/saveInstructions': return saveInstructions(args.path, args.text)
       case 'bridge/dshVersion': return this.dshVersion()
       case 'bridge/providerAccount': return this.accounts.get(args)
+      case 'bridge/costEstimate': return this.costs.get(args)
+      case 'bridge/setPrice': return this.costs.setPrice(args)
       case 'bridge/push': {
         this.store.setPush(deviceId, pushTarget(args))
         return { on: this.store.get(deviceId)?.push !== undefined }

@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import type { PriceRecords } from './prices.ts'
 import { createTlsIdentity, fingerprint, type TlsIdentity } from './x509.ts'
 
 /** Where one phone's alerts go, and the key only it and this Mac have. */
@@ -128,6 +129,15 @@ export class BridgeStore {
     const removed = this.devices.delete(id)
     if (removed) this.save()
     return removed
+  }
+
+  /** Prices the person set, and how DSH's own changed. A file nobody can read starts over. */
+  prices(): PriceRecords | undefined {
+    try { return this.read<PriceRecords>('prices.json') } catch { return undefined }
+  }
+
+  savePrices(records: PriceRecords): void {
+    this.write('prices.json', records)
   }
 
   private save(): void {

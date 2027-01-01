@@ -165,6 +165,7 @@ struct ProviderAccountView: View {
         } else {
             statusSection(account)
         }
+        ProviderCostSection(provider: provider, refresh: request.attempt)
         footerSection(account)
     }
 
@@ -173,7 +174,7 @@ struct ProviderAccountView: View {
         return Section {
             Label {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(isUnsupported ? "Not supported for this provider" : "Account data is unavailable")
+                    Text(isUnsupported ? "No balance from this provider" : "Account data is unavailable")
                         .font(.subheadline.weight(.semibold))
                     Text(account.problem ?? (isUnsupported
                         ? String(localized: "DSH has no balance or usage adapter for this provider.")
@@ -412,7 +413,7 @@ struct ProviderAccountSection: View {
         switch account.status {
         case .unsupported:
             VStack(alignment: .leading, spacing: 2) {
-                Text("Not supported for this provider.").font(.footnote).foregroundStyle(.secondary)
+                Text("No balance from this provider.").font(.footnote).foregroundStyle(.secondary)
                 if let problem = account.problem {
                     Text(problem).font(.footnote).foregroundStyle(Theme.tertiaryLabel).lineLimit(2)
                 }

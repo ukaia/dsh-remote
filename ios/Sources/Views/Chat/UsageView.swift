@@ -38,6 +38,13 @@ struct UsageView: View {
     @Environment(MacSession.self) private var session
     @Environment(\.dismiss) private var dismiss
 
+    /// Absent until it is known, and with a plug-in that cannot tell: the rest is still complete.
+    @State private var cost: CostEstimate.Chat?
+    @State private var priceRevision = 0
+
+    /// A finished reply adds tokens, and so cost.
+    private struct CostKey: Equatable { var chatID: String?; var tokens: Int?; var priceRevision: Int }
+
     private static let assumedWindow = 1_000_000
 
     nonisolated static func color(_ use: Double) -> Color { use >= 0.9 ? Theme.danger : use >= 0.75 ? Theme.warning : Theme.link }
@@ -90,6 +97,7 @@ struct UsageView: View {
                             Text("Token usage appears once this provider reports it to DSH.")
                         }
                     }
+                    if let cost, cost.isWorthShowing { ChatCostSection(estimate: cost) { priceRevision += 1 } }
                 }
                 if let model = chat.model {
                     ProviderAccountSection(provider: model.provider, name: session.providerName(model.provider))
@@ -100,6 +108,9 @@ struct UsageView: View {
             .scrollContentBackground(.hidden).background(Theme.sidebar, ignoresSafeAreaEdges: .all)
             .navigationTitle("Usage").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close", systemImage: "xmark") { dismiss() } } }
+        }
+        .task(id: CostKey(chatID: chat.chatID, tokens: chat.summary?.tokensUsed, priceRevision: priceRevision)) {
+            if let id = chat.chatID, let found = try? await session.costEstimate(ofChat: id) { cost = found }
         }
         .frame(minWidth: 340, minHeight: 360)
         .presentationDetents([.medium, .large])

@@ -77,10 +77,27 @@ streams, and adds:
 | `bridge/diff {session,seq,index}` | One changed file, as diff hunks |
 | `bridge/dshVersion` | `{installed, latest, newer, installedTested, latestTested}` |
 | `bridge/providerAccount {provider,range?,refresh?}` | Sanitized provider balance and usage history. `range` is `24h`, `7d` (default) or `30d`. Only a supported adapter (Ollama Cloud or DeepSeek) is queried; unknown and local-only routes answer `unsupported`. No credential or raw provider response is returned. |
+| `bridge/costEstimate {chat}` | What a chat and its subagents probably cost in US dollars: `{currency, chat, subagents?}`, each `{amount?, requests, unpriced, models}`. See [Estimated cost](#estimated-cost) |
+| `bridge/costEstimate {provider,today?}` | The same for a provider: `{currency, today, week, month}`, with `models` only in `month` (30 days). `today` is when the phone's day began, in milliseconds |
+| `bridge/setPrice {provider,model,price}` | Set a model's `{input, output, cacheRead?, cacheWrite?}` in US dollars per million tokens; `null` goes back to DSH's price |
 | `bridge/approve {id}`, `bridge/deny {id}` | Answer a device that is waiting to be let in |
 | `bridge/push {relay,address,key,events,muted}` | Where this phone's alerts go, and project folders to keep quiet; `{}` turns them off |
 | `bridge/activity {chat,relay,address,key,startedAt,activity}` | Register or replace one chat's Live Activity token and ActivityKit generation id; `{chat,startedAt,activity}` unregisters only that generation |
 | `bridge/instructions {path}`, `bridge/saveInstructions {path,text}` | A project folder's `AGENTS.md` (or `CLAUDE.md`) |
+
+## Estimated cost
+
+The plug-in multiplies the tokens DSH recorded for each reply and history compaction by
+the model's price, from the price list that ships inside DSH or one set with `bridge/setPrice`.
+Nothing is asked of the provider. Each model's `origin` says where its price comes from: `dsh`,
+`custom`, `account` (the provider reports cost itself), `local` (it runs on the computer or its
+network) or `none`. `unpriced` counts the requests of `none`, which `amount` leaves out. With
+`plan`, the model is used through a subscription: its own `amount` is what the same use would cost
+by the token, and the total leaves it out.
+
+- A request in several chats, such as after duplicating one, counts once for a provider.
+- A price change in DSH applies to use after the plug-in noticed it. A set price applies to all use.
+- Not counted: deleted chats, failed attempts, chat titles, web search, and use outside DSH.
 
 ## Alerts
 
