@@ -173,11 +173,31 @@ private struct PermissionMenu: View {
                     ForEach(session.permissionOptions) { Text($0.name).tag($0.id) }
                 }
             } label: {
-                Label(session.permissionOptions.first { $0.id == current }?.name ?? current, systemImage: current == "danger-full-access" ? "exclamationmark.shield" : "checkmark.shield")
-                    .labelStyle(.titleAndIcon).lineLimit(1).padding(.horizontal, 8).frame(height: 36).contentShape(.capsule)
+                label(session.permissionOptions.first { $0.id == current }?.name ?? current,
+                      systemImage: current == "danger-full-access" ? "exclamationmark.shield" : "checkmark.shield")
             }
             .foregroundStyle(current == "danger-full-access" ? AnyShapeStyle(Theme.warning) : AnyShapeStyle(.secondary))
+        } else if session.permissionOptions.isEmpty {
+            switch session.permissionCatalogState {
+            case .loading:
+                label(String(localized: "Loading permissions…"), systemImage: "checkmark.shield")
+                    .foregroundStyle(.secondary)
+            case .failed:
+                Menu {
+                    Button("Try Again", systemImage: "arrow.clockwise") { session.retryPermissions() }
+                } label: {
+                    label(String(localized: "Permissions unavailable"), systemImage: "exclamationmark.shield")
+                }
+                .foregroundStyle(Theme.warning)
+            case .loaded:
+                EmptyView()
+            }
         }
+    }
+
+    private func label(_ title: String, systemImage: String) -> some View {
+        Label(title, systemImage: systemImage)
+            .labelStyle(.titleAndIcon).lineLimit(1).padding(.horizontal, 8).frame(height: 36).contentShape(.capsule)
     }
 }
 
@@ -284,7 +304,7 @@ private struct QueueView: View {
                         Button("Edit", systemImage: "pencil") { text = prompt.text; editing = prompt }
                         Button("Remove", systemImage: "trash", role: .destructive) { update(prompt, ["kind": "remove"]) }
                     }
-                    .labelStyle(.iconOnly).frame(minWidth: 32, minHeight: 32)
+                    .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44).contentShape(.rect)
                 }
                 .font(.subheadline).padding(.horizontal, 14).padding(.vertical, 4)
             }

@@ -92,6 +92,10 @@ final class MacSession: Identifiable {
         case unpaired(String)
     }
 
+    enum PermissionCatalogState: Equatable {
+        case loading, loaded, failed
+    }
+
     nonisolated let id: String
     private(set) var mac: SavedMac
     private(set) var status = Status.connecting
@@ -112,6 +116,7 @@ final class MacSession: Identifiable {
     private(set) var defaultModel: ModelChoice?
     private(set) var permissionOptions: [NamedOption] = []
     private(set) var defaultPermission: String?
+    private(set) var permissionCatalogState: PermissionCatalogState = .loading
     private(set) var agentPresets: [NamedOption] = []
     private(set) var defaultPreset: String?
     /// Goes up when plug-ins change on the Mac, so open screens reload.
@@ -129,6 +134,7 @@ final class MacSession: Identifiable {
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var arranging = false
     @ObservationIgnored private var listReceived = false
+    @ObservationIgnored private var permissionAttempt = 0
     @ObservationIgnored private let onChange: (SavedMac) -> Void
     /// Run each time the connection comes up.
     @ObservationIgnored var onOnline: (MacSession) -> Void = { _ in }
@@ -153,6 +159,7 @@ final class MacSession: Identifiable {
     func stop() {
         loop?.cancel()
         loop = nil
+        permissionAttempt += 1
         let open = connection
         connection = nil
         if let open { Task { await open.close() } }
@@ -265,18 +272,55 @@ final class MacSession: Identifiable {
 
     func loadCatalogs(_ link: BridgeConnection) async {
         async let models = link.call("models/catalog")
-        async let permissions = link.call("permissionPresets/catalog")
         async let presets = link.call("agentPresets/list")
         if let models = try? await models { receive(models: models) }
-        if let permissions = try? await permissions {
-            permissionOptions = permissions.options.array.compactMap(Self.option)
-            defaultPermission = permissions.defaultPreset.string
-        }
         if let presets = try? await presets {
             agentPresets = presets.presets.array.compactMap { item in
                 item.id.string.map { NamedOption(id: $0, name: item.name.localized ?? $0.localizedCapitalized) }
             }
             defaultPreset = presets.presets.array.first { $0.isDefault.bool == true }?.id.string
+        }
+        await loadPermissions(on: link)
+    }
+
+    func retryPermissions() {
+        guard let connection else { return }
+        Task { await loadPermissions(on: connection) }
+    }
+
+    private func loadPermissions(on link: BridgeConnection) async {
+        await loadPermissions(
+            request: { try await link.call("permissionPresets/catalog") },
+            isCurrent: { [weak self] in self?.connection === link }
+        )
+    }
+
+    /// A reconnect or explicit retry supersedes older attempts. A failed refresh
+    /// leaves the last good choices in place; retries back off instead of hammering DSH.
+    func loadPermissions(
+        request: @escaping () async throws -> JSON,
+        isCurrent: @escaping () -> Bool = { true },
+        retryDelay: Double = 1
+    ) async {
+        permissionAttempt += 1
+        let attempt = permissionAttempt
+        permissionCatalogState = .loading
+        var delay = retryDelay
+        while !Task.isCancelled, attempt == permissionAttempt, isCurrent() {
+            do {
+                let permissions = try await request()
+                guard attempt == permissionAttempt, !Task.isCancelled, isCurrent() else { return }
+                permissionOptions = permissions.options.array.compactMap(Self.option)
+                defaultPermission = permissions.defaultPreset.string
+                permissionCatalogState = .loaded
+                return
+            } catch {
+                guard attempt == permissionAttempt, !Task.isCancelled else { return }
+                permissionCatalogState = .failed
+                guard isCurrent() else { return }
+            }
+            try? await Task.sleep(for: .seconds(delay))
+            delay = min(delay * 2, 15)
         }
     }
 

@@ -18,6 +18,14 @@ struct ChatScreen: View {
     private struct FollowKey: Equatable { var chatID: String?; var connection: ObjectIdentifier? }
 
     var body: some View {
+        if #available(iOS 27.0, *) {
+            content.toolbarMinimizationBehavior(.never, for: .navigationBar)
+        } else {
+            content
+        }
+    }
+
+    private var content: some View {
         TranscriptView(chat: chat, runner: runner)
             .safeAreaInset(edge: .bottom, spacing: 0) { ChatFooter(chat: chat, runner: runner).environment(\.requestHeight, max(90, height * 0.36)) }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
@@ -347,15 +355,15 @@ private struct ChatToolbar: ToolbarContent {
 
     var body: some ToolbarContent {
         ToolbarItemGroup(placement: .topBarTrailing) {
+            if chat.chatID != nil {
+                Button { isShowingUsage = true } label: { Label { Text("Usage") } icon: { ToolbarImage.usage(chat.summary?.contextUse) } }
+                    .accessibilityValue(chat.summary?.contextUse.map { Text("\($0, format: .percent.precision(.fractionLength(0))) of context used") } ?? Text(verbatim: ""))
+                    .popover(isPresented: $isShowingUsage) { UsageView(chat: chat) }
+            }
             if isInProject {
                 Button("Project Activity", systemImage: "checklist") { router.isShowingActivity.toggle() }
                     .accessibilityValue(hasActivity ? Text("Working") : Text(verbatim: ""))
             } else {
-                if chat.chatID != nil {
-                    Button { isShowingUsage = true } label: { Label { Text("Usage") } icon: { ToolbarImage.usage(chat.summary?.contextUse) } }
-                        .accessibilityValue(chat.summary?.contextUse.map { Text("\($0, format: .percent.precision(.fractionLength(0))) of context used") } ?? Text(verbatim: ""))
-                        .popover(isPresented: $isShowingUsage) { UsageView(chat: chat) }
-                }
                 Button("Macs", systemImage: session.isOnline ? "desktopcomputer" : "desktopcomputer.trianglebadge.exclamationmark") { sheet = .macs }
             }
             Menu("More", systemImage: "ellipsis") {

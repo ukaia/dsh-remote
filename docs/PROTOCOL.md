@@ -83,3 +83,8 @@ address it got back, a random 32-byte key, and which of `input`, `finished` and
 `<relay>/v1/push`, where `alert` is base64 AES-256-GCM (nonce, ciphertext, tag)
 of `{"t": title, "b": body, "c": chat id, "h": host id}`. The app's notification
 extension decrypts it on the device.
+
+For a successful longer reply, `body` is the turn's last text answer, with
+whitespace collapsed and the existing 400-character cap applied by the Mac. If
+the turn has no text answer, it falls back to `Finished.` Reasoning is never
+included. Failed replies and scheduled tasks keep their status messages.

@@ -4,6 +4,12 @@
 sideload IPA without a relay URL or notification extension. With `--upload`, it
 also exports and uploads the signed build to TestFlight.
 
+App and plug-in versions are independent: bump only the component being changed,
+and increment the iOS build number for every TestFlight upload. Use `app-v<version>`
+and `plugin-v<version>` tags for their respective GitHub releases. Each app release
+can include the current plug-in package for a one-stop install, even when their
+version numbers differ.
+
 Prerequisites:
 
 - Xcode 27, XcodeGen, Node 22.19 or later, and the plug-in's installed npm dependencies.

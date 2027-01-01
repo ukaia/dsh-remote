@@ -70,7 +70,14 @@ export async function chatOf(gateway: HostGateway, session: string): Promise<{ i
 }
 
 interface SessionLike { readonly id?: unknown }
-interface EventLike { readonly type?: string; readonly data?: { source?: { kind?: string }; reason?: { kind?: string } } }
+interface EventLike {
+  readonly type?: string
+  readonly data?: {
+    readonly source?: { kind?: string }
+    readonly reason?: { kind?: string }
+    readonly message?: { content?: { type?: string; text?: unknown }[] }
+  }
+}
 interface RequestLike {
   readonly agent?: { session?: SessionLike }
   readonly toolName?: string
@@ -84,6 +91,7 @@ interface RequestLike {
 export function watch(ctx: Pick<HostContext, 'on'>, notify: (alert: Alert) => void, now: () => number = Date.now): void {
   if (ctx.on === undefined) return
   const started = new Map<string, number>()
+  const answers = new Map<string, string>()
   const scheduled = new Set<string>()
   const waiting = (request: RequestLike, body: string): void => {
     const session = request.agent?.session?.id
@@ -100,13 +108,25 @@ export function watch(ctx: Pick<HostContext, 'on'>, notify: (alert: Alert) => vo
   ctx.on('session/event', (session: SessionLike, event: EventLike) => {
     const id = session.id
     if (typeof id !== 'string') return
-    if (event.type === 'turn/start') started.set(id, now())
+    if (event.type === 'turn/start') {
+      started.set(id, now())
+      answers.delete(id)
+    }
+    if (event.type === 'assistant/message') {
+      const text = event.data?.message?.content?.filter(part => part.type === 'text' && typeof part.text === 'string')
+        .map(part => part.text).join('\n').replace(/\s+/g, ' ').trim()
+      if (text) answers.set(id, text)
+    }
     if (event.type === 'user/message' && event.data?.source?.kind === 'schedule') scheduled.add(id)
     if (event.type !== 'turn/end') return
     const since = started.get(id)
     started.delete(id)
+    const answer = answers.get(id)
+    answers.delete(id)
     const failed = event.data?.reason?.kind === 'error'
     if (scheduled.delete(id)) notify({ kind: 'schedule', session: id, body: failed ? 'A scheduled task failed.' : 'A scheduled task finished.' })
-    else if (since !== undefined && now() - since >= WORTH_TELLING_MS) notify({ kind: 'finished', session: id, body: failed ? 'Stopped with an error.' : 'Finished.' })
+    else if (since !== undefined && now() - since >= WORTH_TELLING_MS) {
+      notify({ kind: 'finished', session: id, body: failed ? 'Stopped with an error.' : answer ?? 'Finished.' })
+    }
   })
 }

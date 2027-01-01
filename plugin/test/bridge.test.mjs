@@ -254,6 +254,29 @@ test('alerts follow what a phone asked for and arrive unreadable to the relay', 
   assert.deepEqual(alerts.map(alert => alert.kind), ['input', 'finished', 'schedule'])
 })
 
+test('a finished alert carries the turn\'s last text answer, never its reasoning', () => {
+  const listeners = {}
+  const alerts = []
+  let clock = 0
+  watch({ on: (name, listener) => { listeners[name] = listener } }, alert => alerts.push(alert), () => clock)
+  const session = { id: 's1' }
+  listeners['session/event'](session, { type: 'turn/start' })
+  listeners['session/event'](session, { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: 'An earlier answer.' }] } } })
+  listeners['session/event'](session, { type: 'assistant/message', data: { message: { content: [
+    { type: 'reasoning', text: 'Reasoning is not notification text.' },
+    { type: 'text', text: '  The final answer\n\nwith useful details.  ' },
+  ] } } })
+  clock = 60_000
+  listeners['session/event'](session, { type: 'turn/end', data: {} })
+  assert.equal(alerts[0].body, 'The final answer with useful details.')
+
+  listeners['session/event'](session, { type: 'turn/start' })
+  listeners['session/event'](session, { type: 'assistant/message', data: { message: { content: [{ type: 'reasoning', text: 'Do not send this.' }] } } })
+  clock = 120_000
+  listeners['session/event'](session, { type: 'turn/end', data: {} })
+  assert.equal(alerts[1].body, 'Finished.')
+})
+
 test('a project folder\'s instructions can be read and saved', async () => {
   const folder = await mkdtemp(join(tmpdir(), 'proj-'))
   const phone = await Phone.connect({ ...invite(), key: newKey() })

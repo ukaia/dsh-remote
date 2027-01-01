@@ -34,12 +34,26 @@ struct ModelsView: View {
                 }
                 .pickerStyle(.navigationLink)
                 Picker("Default permissions", selection: Binding { session.defaultPermission ?? "" } set: { value in
+                    guard !value.isEmpty else { return }
                     runner.run { try await session.call("settings/update", ["ns": "permission", "patch": ["defaultPreset": JSON(value)]]) }
                 }) {
                     if !session.permissionOptions.contains(where: { $0.id == session.defaultPermission }) {
-                        Text(session.defaultPermission ?? "None").tag(session.defaultPermission ?? "")
+                        if session.permissionOptions.isEmpty, session.defaultPermission == nil {
+                            switch session.permissionCatalogState {
+                            case .loading: Text("Loading permissions…").tag("")
+                            case .failed: Text("Permissions unavailable").tag("")
+                            case .loaded: Text("None").tag("")
+                            }
+                        } else {
+                            Text(session.defaultPermission ?? "None").tag(session.defaultPermission ?? "")
+                        }
                     }
                     ForEach(session.permissionOptions) { Text($0.name).tag($0.id) }
+                }
+                .disabled(session.permissionOptions.isEmpty)
+                if session.permissionCatalogState == .failed, session.permissionOptions.isEmpty {
+                    Button("Reload Permissions", systemImage: "arrow.clockwise") { session.retryPermissions() }
+                        .disabled(!session.isOnline)
                 }
             } header: { Text("New chats") } footer: {
                 VStack(alignment: .leading, spacing: 6) {

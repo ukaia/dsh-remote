@@ -33,7 +33,7 @@ The pictures show made-up projects.
 - Give each project its own settings: instructions (its AGENTS.md), the model and permissions for new chats, and a mute switch
 - Manage plug-ins, MCP servers, schedules, models, API keys and DSH's settings
 - Pair with several Macs and switch between them
-- Get a notification when a chat needs you or a scheduled task finishes (not in sideloaded copies)
+- Get a notification when a chat needs you or a scheduled task finishes, with an excerpt when a longer reply finishes (not in sideloaded copies)
 - Back up your list of Macs to iCloud, if you want to, and approve new devices without a code
 - See whether your Mac's DSH is up to date
 - Adapts to iPhone, iPad and iPhone Duo
@@ -42,10 +42,10 @@ The pictures show made-up projects.
 
 ### 1. The plug-in, on your Mac
 
-Download `dsh-remote-bridge-1.0.6.tgz` from the latest release, then:
+Download `dsh-remote-bridge-1.0.7.tgz` from the latest release, then:
 
 ```sh
-dsh plugin --profile desktop add ./dsh-remote-bridge-1.0.6.tgz
+dsh plugin --profile desktop add ./dsh-remote-bridge-1.0.7.tgz
 ```
 
 DSH picks it up while running. If **Settings > iPhone Remote** does not appear,
