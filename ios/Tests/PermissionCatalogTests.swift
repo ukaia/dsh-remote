@@ -29,14 +29,16 @@ struct PermissionCatalogTests {
         #expect(attempts == 2)
         #expect(session.permissionCatalogState == .loaded)
         #expect(session.permissionOptions.map(\.id) == ["auto", "danger-full-access"])
+        #expect(session.defaultPermissionOptions.map(\.id) == ["danger-full-access"])
         #expect(session.defaultPermission == "auto")
     }
 
     @Test func aFailedRefreshKeepsTheLastGoodCatalog() async {
         let session = makeSession()
         let reply: JSON = [
-            "defaultPreset": "auto",
-            "options": [["value": "auto", "name": "Auto"]],
+            "defaultPreset": "danger-full-access",
+            "options": [["value": "auto", "name": "Auto"], ["value": "danger-full-access", "name": "Full access"]],
+            "defaultOptions": [["value": "danger-full-access", "name": "Full access"]],
         ]
         await session.loadPermissions(request: { reply })
         var attempted = false
@@ -47,8 +49,9 @@ struct PermissionCatalogTests {
         }, isCurrent: { !attempted }, retryDelay: 0)
 
         #expect(session.permissionCatalogState == .failed)
-        #expect(session.permissionOptions.map(\.id) == ["auto"])
-        #expect(session.defaultPermission == "auto")
+        #expect(session.permissionOptions.map(\.id) == ["auto", "danger-full-access"])
+        #expect(session.defaultPermissionOptions.map(\.id) == ["danger-full-access"])
+        #expect(session.defaultPermission == "danger-full-access")
     }
 
     @Test func anEmptyReplyIsLoadedRatherThanALoadingFailure() async {
@@ -59,5 +62,26 @@ struct PermissionCatalogTests {
         #expect(session.permissionCatalogState == .loaded)
         #expect(session.permissionOptions.isEmpty)
         #expect(session.defaultPermission == nil)
+    }
+
+    @Test func defaultChoicesExcludeAutoButChatChoicesKeepIt() async {
+        let session = makeSession()
+        let reply: JSON = [
+            "defaultPreset": "workspace-write",
+            "options": [
+                ["value": "auto", "name": "Auto"],
+                ["value": "workspace-write", "name": "Edit project"],
+                ["value": "danger-full-access", "name": "Full access"],
+            ],
+            "defaultOptions": [
+                ["value": "workspace-write", "name": "Edit project"],
+                ["value": "danger-full-access", "name": "Full access"],
+            ],
+        ]
+
+        await session.loadPermissions(request: { reply })
+
+        #expect(session.permissionOptions.map(\.id) == ["auto", "workspace-write", "danger-full-access"])
+        #expect(session.defaultPermissionOptions.map(\.id) == ["workspace-write", "danger-full-access"])
     }
 }

@@ -87,7 +87,7 @@ private struct ProjectGeneral: View {
                 }
                 Picker("Permissions", selection: $defaults.permission) {
                     Text("DSH's default").tag(String?.none)
-                    ForEach(session.permissionOptions) { Text($0.name).tag(String?.some($0.id)) }
+                    ForEach(session.defaultPermissionOptions) { Text($0.name).tag(String?.some($0.id)) }
                 }
             } header: { Text("New chats") } footer: { Text("Applies to chats you start from this device.") }
         }

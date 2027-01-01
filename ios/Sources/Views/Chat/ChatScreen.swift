@@ -349,16 +349,14 @@ private struct ChatToolbar: ToolbarContent {
     @Environment(MacSession.self) private var session
     @Environment(Router.self) private var router
     @State private var sheet: ChatSheet?
-    @State private var isShowingUsage = false
     @State private var isRenaming = false
     @State private var title = ""
 
     var body: some ToolbarContent {
         ToolbarItemGroup(placement: .topBarTrailing) {
             if chat.chatID != nil {
-                Button { isShowingUsage = true } label: { Label { Text("Usage") } icon: { ToolbarImage.usage(chat.summary?.contextUse) } }
+                Button { sheet = .usage } label: { Label { Text("Usage") } icon: { ToolbarImage.usage(chat.summary?.contextUse) } }
                     .accessibilityValue(chat.summary?.contextUse.map { Text("\($0, format: .percent.precision(.fractionLength(0))) of context used") } ?? Text(verbatim: ""))
-                    .popover(isPresented: $isShowingUsage) { UsageView(chat: chat) }
             }
             if isInProject {
                 Button("Project Activity", systemImage: "checklist") { router.isShowingActivity.toggle() }

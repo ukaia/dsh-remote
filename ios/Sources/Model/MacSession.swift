@@ -116,6 +116,7 @@ final class MacSession: Identifiable {
     private(set) var defaultModel: ModelChoice?
     private(set) var permissionOptions: [NamedOption] = []
     private(set) var defaultPermission: String?
+    private(set) var defaultPermissionOptions: [NamedOption] = []
     private(set) var permissionCatalogState: PermissionCatalogState = .loading
     private(set) var agentPresets: [NamedOption] = []
     private(set) var defaultPreset: String?
@@ -310,7 +311,13 @@ final class MacSession: Identifiable {
             do {
                 let permissions = try await request()
                 guard attempt == permissionAttempt, !Task.isCancelled, isCurrent() else { return }
-                permissionOptions = permissions.options.array.compactMap(Self.option)
+                let options = permissions.options.array.compactMap(Self.option)
+                permissionOptions = options
+                // Auto is valid for one chat, not as a future-chat default. Older
+                // DSH replies without defaultOptions still get the same restriction.
+                defaultPermissionOptions = permissions.defaultOptions.isNull
+                    ? options.filter { $0.id != "auto" }
+                    : permissions.defaultOptions.array.compactMap(Self.option)
                 defaultPermission = permissions.defaultPreset.string
                 permissionCatalogState = .loaded
                 return

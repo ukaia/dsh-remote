@@ -34,11 +34,11 @@ struct ModelsView: View {
                 }
                 .pickerStyle(.navigationLink)
                 Picker("Default permissions", selection: Binding { session.defaultPermission ?? "" } set: { value in
-                    guard !value.isEmpty else { return }
+                    guard session.defaultPermissionOptions.contains(where: { $0.id == value }) else { return }
                     runner.run { try await session.call("settings/update", ["ns": "permission", "patch": ["defaultPreset": JSON(value)]]) }
                 }) {
-                    if !session.permissionOptions.contains(where: { $0.id == session.defaultPermission }) {
-                        if session.permissionOptions.isEmpty, session.defaultPermission == nil {
+                    if !session.defaultPermissionOptions.contains(where: { $0.id == session.defaultPermission }) {
+                        if session.defaultPermissionOptions.isEmpty, session.defaultPermission == nil {
                             switch session.permissionCatalogState {
                             case .loading: Text("Loading permissions…").tag("")
                             case .failed: Text("Permissions unavailable").tag("")
@@ -48,10 +48,10 @@ struct ModelsView: View {
                             Text(session.defaultPermission ?? "None").tag(session.defaultPermission ?? "")
                         }
                     }
-                    ForEach(session.permissionOptions) { Text($0.name).tag($0.id) }
+                    ForEach(session.defaultPermissionOptions) { Text($0.name).tag($0.id) }
                 }
-                .disabled(session.permissionOptions.isEmpty)
-                if session.permissionCatalogState == .failed, session.permissionOptions.isEmpty {
+                .disabled(session.defaultPermissionOptions.isEmpty)
+                if session.permissionCatalogState == .failed, session.defaultPermissionOptions.isEmpty {
                     Button("Reload Permissions", systemImage: "arrow.clockwise") { session.retryPermissions() }
                         .disabled(!session.isOnline)
                 }

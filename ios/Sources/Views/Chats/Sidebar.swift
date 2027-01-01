@@ -333,7 +333,7 @@ private struct WaitingRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: isApproval ? "hand.raised.fill" : "questionmark.bubble.fill").foregroundStyle(Theme.warning).font(.title3)
+            Image(systemName: isApproval ? "exclamationmark.shield.fill" : "questionmark.bubble.fill").foregroundStyle(Theme.warning).font(.title3)
             VStack(alignment: .leading, spacing: 2) {
                 Text(session.chats[request.chatID]?.displayTitle ?? "Chat").font(.headline).lineLimit(1)
                 Text(detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)

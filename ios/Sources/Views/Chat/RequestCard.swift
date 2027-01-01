@@ -40,7 +40,7 @@ private struct ApprovalCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label { Text("\(ToolNames.title(tool)) needs your OK") } icon: { Image(systemName: "hand.raised.fill").foregroundStyle(Theme.warning) }.font(.headline)
+            Label { Text("\(ToolNames.title(tool)) needs your OK") } icon: { Image(systemName: "exclamationmark.shield.fill").foregroundStyle(Theme.warning) }.font(.headline)
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     // The command comes first: it is what gets approved, and has to be in view when space is tight.
