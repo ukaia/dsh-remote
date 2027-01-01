@@ -15,3 +15,4 @@ xcuserdata/
 *.p12
 relay/.wrangler/
 .dev.vars*
+.agents/worktrees/
