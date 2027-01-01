@@ -75,7 +75,7 @@ struct Sidebar: View {
                     Button("Settings", systemImage: "gearshape") { router.isShowingSettings = true }
                     Button("Search", systemImage: "magnifyingglass") { isSearchOpen = true }
                 }
-                ToolbarItem(placement: .bottomBar) { NewChatButton(selection: $selection, size: 50) }
+                ToolbarItem(placement: .bottomBar) { NewChatButton(selection: $selection, size: 50, usesToolbarStyle: true) }
             }
         }
         .sheet(isPresented: $isShowingMacs) { MacsSheet() }
@@ -273,8 +273,17 @@ private struct NewChatButton: View {
     @Environment(Router.self) private var router
     @Binding var selection: Place?
     var size: CGFloat = 44
+    var usesToolbarStyle = false
 
     var body: some View {
+        if usesToolbarStyle {
+            menu.buttonStyle(.borderedProminent).tint(Theme.label)
+        } else {
+            menu.buttonStyle(.plain)
+        }
+    }
+
+    private var menu: some View {
         Menu {
             ForEach(session.projects) { project in
                 Button(project.title, systemImage: "folder") { selection = .chat(.new(in: project.id)) }
@@ -282,13 +291,20 @@ private struct NewChatButton: View {
             Divider()
             Button("Without a Project", systemImage: "bubble.left") { selection = .chat(.new(in: nil)) }
         } label: {
-            Label("New Chat", systemImage: "square.and.pencil").labelStyle(.iconOnly).font(.body.weight(.semibold))
-                .foregroundStyle(Theme.onFill).frame(width: size, height: size).background(Theme.label, in: .circle)
+            if usesToolbarStyle {
+                label
+            } else {
+                label.foregroundStyle(Theme.onFill).background(Theme.label, in: .circle)
+            }
         } primaryAction: {
             selection = .chat(.new(in: currentProject))
         }
-        .buttonStyle(.plain)
         .disabled(!session.isOnline).opacity(session.isOnline ? 1 : 0.4)
+    }
+
+    private var label: some View {
+        Label("New Chat", systemImage: "square.and.pencil").labelStyle(.iconOnly).font(.body.weight(.semibold))
+            .frame(width: size, height: size)
     }
 
     /// The project in use. A new chat started anywhere else belongs to none until one is chosen.
@@ -609,6 +625,7 @@ private struct ProjectColumn: View {
     @Environment(MacSession.self) private var session
     @Environment(Router.self) private var router
     @Environment(\.isSplit) private var isSplit
+    @Environment(\.sideRail) private var sideRail
     @State private var runner = ActionRunner()
 
     var body: some View {
@@ -652,14 +669,23 @@ private struct ProjectColumn: View {
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) { ProjectMenu(project: project) }
+                if sideRail > 0 {
+                    ToolbarItem(placement: .bottomBar) {
+                        Button("New Chat", systemImage: "square.and.pencil") { router.open(.new(in: id)) }
+                            .buttonStyle(.borderedProminent).tint(Theme.label)
+                            .disabled(!session.isOnline)
+                    }
+                }
             }
         }
         .safeAreaBar(edge: .bottom) {
-            HStack {
-                Spacer()
-                MakeButton(title: "New Chat") { router.open(.new(in: id)) }.disabled(!session.isOnline || project == nil)
+            if sideRail == 0 {
+                HStack {
+                    Spacer()
+                    MakeButton(title: "New Chat") { router.open(.new(in: id)) }.disabled(!session.isOnline || project == nil)
+                }
+                .padding(.horizontal, 14).padding(.vertical, 8)
             }
-            .padding(.horizontal, 14).padding(.vertical, 8)
         }
         .errorAlert(runner)
     }
