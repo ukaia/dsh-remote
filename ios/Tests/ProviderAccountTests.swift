@@ -86,6 +86,22 @@ struct ProviderAccountTests {
         #expect(account.usage == nil)
     }
 
+    @Test func remainingAllowanceUsesTheTightestLimitOrIncludedCredits() throws {
+        #expect(try #require(account(Self.currentOllama)).remainingAllowancePercent == 72.5)
+        #expect(try #require(account(Self.legacyOllama)).remainingAllowancePercent == 40)
+
+        let combined = try #require(account(#"{"provider":"p","status":"ready","balance":{"entries":[{"amount":"75","currency":"USD","allowance":"100"}],"limits":[{"remainingPercent":80},{"remainingPercent":35}]}}"#))
+        #expect(combined.remainingAllowancePercent == 35)
+    }
+
+    @Test func remainingAllowanceStaysUnknownWithoutUsableLimits() throws {
+        #expect(try #require(account(Self.deepSeek)).remainingAllowancePercent == nil)
+        #expect(try #require(account(Self.emptyWallets)).remainingAllowancePercent == nil)
+
+        let zero = try #require(account(#"{"provider":"p","status":"ready","balance":{"entries":[{"amount":"0","currency":"USD","allowance":"0"}]}}"#))
+        #expect(zero.remainingAllowancePercent == nil)
+    }
+
     // MARK: - Usage
 
     @Test func readsUsageAndModelBreakdown() throws {

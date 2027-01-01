@@ -111,6 +111,23 @@ struct ProviderAccount: Identifiable, Hashable, Sendable {
 
     var id: String { provider }
 
+    /// The tightest provider-reported limit or included-credit allowance. A
+    /// provider with session and weekly limits is constrained by the lower one.
+    var remainingAllowancePercent: Double? {
+        guard let balance else { return nil }
+        let limits = balance.limits.compactMap { limit -> Double? in
+            guard limit.remainingPercent.isFinite else { return nil }
+            return min(max(limit.remainingPercent, 0), 100)
+        }
+        let allowances = balance.entries.compactMap { entry -> Double? in
+            guard let allowance = entry.allowance, allowance > 0 else { return nil }
+            let percent = NSDecimalNumber(decimal: entry.amount).doubleValue / NSDecimalNumber(decimal: allowance).doubleValue * 100
+            guard percent.isFinite else { return nil }
+            return min(max(percent, 0), 100)
+        }
+        return (limits + allowances).min()
+    }
+
     private init(provider: String, name: String, problem: String) {
         self.provider = provider
         self.name = name

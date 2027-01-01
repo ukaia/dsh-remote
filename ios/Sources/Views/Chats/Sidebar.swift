@@ -14,6 +14,7 @@ struct Sidebar: View {
     @State private var runner = ActionRunner()
     @State private var isShowingArchive = false
     @State private var isShowingMacs = false
+    @State private var isShowingAttention = false
     @State private var isSearchOpen = false
     @Environment(\.sideRail) private var sideRail
     @Environment(\.isSplit) private var isSplit
@@ -61,6 +62,8 @@ struct Sidebar: View {
             if sideRail == 0 || isSearchOpen { SidebarBar(query: $search.query, selection: $selection, isSearchOpen: $isSearchOpen) }
         }
         .sideRail {
+            RailButton(title: "Needs Attention", symbol: "bell", badge: session.requests.count) { isShowingAttention = true }
+            DefaultProviderUsageButton()
             RailButton(title: "Settings", symbol: "gearshape") { router.isShowingSettings = true }
             RailButton(title: "Search", symbol: "magnifyingglass") { isSearchOpen = true }
             NewChatButton(selection: $selection, size: RailButton.size)
@@ -74,6 +77,7 @@ struct Sidebar: View {
         .task(id: search.query) { await search.run(in: session) }
         .toolbar { ToolbarItem(placement: .principal) { Wordmark { isShowingMacs = true } } }
         .sheet(isPresented: $isShowingMacs) { MacsSheet() }
+        .sheet(isPresented: $isShowingAttention) { NeedsAttentionView() }
         .sheet(isPresented: $isShowingArchive) { ArchivedChatsView() }
         .errorAlert(runner)
     }
@@ -160,6 +164,7 @@ private struct RailButton: View {
     static let size: CGFloat = 50
     let title: LocalizedStringKey
     let symbol: String
+    var badge = 0
     let action: () -> Void
 
     var body: some View {
@@ -167,6 +172,68 @@ private struct RailButton: View {
             Label(title, systemImage: symbol).labelStyle(.iconOnly).font(.title3).frame(width: Self.size, height: Self.size).contentShape(.circle)
         }
         .buttonStyle(.plain).glassEffect(.regular.interactive(), in: .circle)
+        .overlay(alignment: .topTrailing) {
+            if badge > 0 {
+                Text(badge > 99 ? "99+" : "\(badge)")
+                    .font(.caption2.weight(.bold).monospacedDigit()).foregroundStyle(Theme.onFill)
+                    .padding(.horizontal, badge > 9 ? 4 : 0).frame(minWidth: 18, minHeight: 18)
+                    .background(Theme.danger, in: .capsule).offset(x: 4, y: -4)
+                    .accessibilityHidden(true)
+            }
+        }
+        .accessibilityValue(badge > 0 ? Text("\(badge) waiting") : Text(verbatim: ""))
+    }
+}
+
+/// The default model provider's remaining allowance. The full account screen
+/// owns errors and refreshing; the rail stays neutral when no percentage exists.
+private struct DefaultProviderUsageButton: View {
+    @Environment(MacSession.self) private var session
+    @State private var account: ProviderAccount?
+    @State private var isShowingAccount = false
+
+    private struct LoadKey: Equatable {
+        var provider: String?
+        var connection: ObjectIdentifier?
+    }
+
+    private var provider: String? { session.defaultModel?.provider }
+    private var remaining: Double? { account?.remainingAllowancePercent }
+
+    var body: some View {
+        Button { isShowingAccount = true } label: {
+            ToolbarImage.allowance(remaining)
+                .frame(width: RailButton.size, height: RailButton.size).contentShape(.circle)
+        }
+        .buttonStyle(.plain).glassEffect(.regular.interactive(), in: .circle)
+        .disabled(provider == nil || !session.isOnline).opacity(provider == nil || !session.isOnline ? 0.4 : 1)
+        .accessibilityLabel("Usage Allowance")
+        .accessibilityValue(remaining.map { Text("\(ProviderAccount.formatRemaining($0)) remaining") } ?? Text("Not reported"))
+        .accessibilityHint("Shows the default model provider's account and usage")
+        .task(id: LoadKey(provider: provider, connection: session.connection.map(ObjectIdentifier.init))) { await load() }
+        .sheet(isPresented: $isShowingAccount, onDismiss: { Task { await load() } }) {
+            if let provider {
+                NavigationStack {
+                    ProviderAccountView(provider: provider, name: account?.name ?? session.providerName(provider))
+                }
+                .presentationDetents([.medium, .large])
+            }
+        }
+    }
+
+    private func load() async {
+        account = nil
+        guard let provider, session.isOnline else { return }
+        do {
+            let reply = try await session.call(
+                "bridge/providerAccount",
+                ["provider": JSON(provider), "range": JSON(ProviderAccount.Range.week.rawValue)]
+            )
+            guard !Task.isCancelled else { return }
+            account = ProviderAccount(reply)
+        } catch {
+            // Opening the account screen gives the error and a way to retry.
+        }
     }
 }
 
@@ -351,6 +418,38 @@ private struct WaitingRow: View {
     }
 }
 
+/// Approvals and questions across all chats, opened from the side rail's bell.
+private struct NeedsAttentionView: View {
+    @Environment(MacSession.self) private var session
+    @Environment(Router.self) private var router
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(session.requests) { request in
+                    Button {
+                        router.open(.chat(request.chatID))
+                        dismiss()
+                    } label: {
+                        WaitingRow(request: request).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .listCanvas()
+            .overlay {
+                if session.requests.isEmpty {
+                    ContentUnavailableView("All Caught Up", systemImage: "checkmark.circle", description: Text("Approvals and questions from your chats will appear here."))
+                }
+            }
+            .navigationTitle("Needs Attention").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close", systemImage: "xmark") { dismiss() } } }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
 /// The first chats of a group, and a way to the rest.
 private struct ChatRows: View {
     let chats: [ChatSummary]
@@ -399,7 +498,7 @@ private struct ChatRow: View {
         .contextMenu {
             Button(isPinned ? "Unpin" : "Pin", systemImage: isPinned ? "pin.slash" : "pin") { runner.run { try await session.setPinned(!isPinned, chatID: chat.id) } }
             Button("Rename", systemImage: "pencil") { title = chat.title; isRenaming = true }
-            if !chat.isUnread { Button("Mark as Unread", systemImage: "circle.badge") { runner.run { try await session.markUnread(chat.id) } } }
+            if !chat.isUnread { Button("Mark as Unread", systemImage: "circlebadge") { runner.run { try await session.markUnread(chat.id) } } }
             Button("Duplicate", systemImage: "arrow.triangle.branch") { runner.run { _ = try await session.fork(chat.id) } }
             Button("Archive", systemImage: "archivebox") { runner.run { try await session.archive(chat.id) } }
         }

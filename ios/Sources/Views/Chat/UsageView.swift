@@ -7,13 +7,26 @@ enum ToolbarImage {
     static func usage(_ use: Double?) -> Image {
         // Without a known limit there is nothing to fill, so no number is made up.
         guard let use else { return Image(systemName: "gauge.with.dots.needle.33percent") }
+        return ring(use, color: UsageView.color(use))
+    }
+
+    /// How much of the default provider's allowance remains, using the same ring
+    /// as context pressure but a green-to-red scale rather than context blue.
+    static func allowance(_ remainingPercent: Double?) -> Image {
+        guard let remainingPercent else { return Image(systemName: "gauge.with.dots.needle.33percent") }
+        let remaining = remainingPercent / 100
+        return ring(remaining, color: UsageView.remainingColor(remaining))
+    }
+
+    private static func ring(_ value: Double, color: Color) -> Image {
+        let value = min(max(value, 0), 1)
         return Image(size: CGSize(width: 28, height: 28)) { context in
             let circle = CGRect(x: 0, y: 0, width: 28, height: 28).insetBy(dx: 1.5, dy: 1.5)
             context.stroke(Path(ellipseIn: circle), with: .color(Theme.label.opacity(0.22)), lineWidth: 2.5)
             var arc = Path()
-            arc.addArc(center: CGPoint(x: 14, y: 14), radius: 12.5, startAngle: .degrees(-90), endAngle: .degrees(-90 + 360 * min(max(use, 0), 1)), clockwise: false)
-            context.stroke(arc, with: .color(UsageView.color(use)), style: .init(lineWidth: 2.5, lineCap: .round))
-            context.draw(Text(use * 100, format: .number.precision(.fractionLength(0))).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.label), at: CGPoint(x: 14, y: 14))
+            arc.addArc(center: CGPoint(x: 14, y: 14), radius: 12.5, startAngle: .degrees(-90), endAngle: .degrees(-90 + 360 * value), clockwise: false)
+            context.stroke(arc, with: .color(color), style: .init(lineWidth: 2.5, lineCap: .round))
+            context.draw(Text(value * 100, format: .number.precision(.fractionLength(0))).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.label), at: CGPoint(x: 14, y: 14))
         }
         .renderingMode(.original)
     }
@@ -28,6 +41,10 @@ struct UsageView: View {
     private static let assumedWindow = 1_000_000
 
     nonisolated static func color(_ use: Double) -> Color { use >= 0.9 ? Theme.danger : use >= 0.75 ? Theme.warning : Theme.link }
+
+    nonisolated static func remainingColor(_ remaining: Double) -> Color {
+        remaining > 0.5 ? Theme.success : remaining > 0.25 ? Theme.warning : Theme.danger
+    }
 
     var body: some View {
         NavigationStack {
