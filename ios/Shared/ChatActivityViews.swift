@@ -69,18 +69,31 @@ struct ChatActivityTime: View {
     }
 }
 
+/// The time sits beside the title, so what is being asked has the whole width below.
 struct ChatActivityHeadline: View {
     let payload: ChatActivityPayload
+    var showsTime = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(payload.title).font(.headline).foregroundStyle(Theme.label).lineLimit(1)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(payload.title).font(.headline).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                if showsTime {
+                    ChatActivityTime(payload: payload)
+                        .font(.subheadline.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7)
+                        .frame(maxWidth: 64, alignment: .trailing)
+                }
+            }
+            .foregroundStyle(Theme.label)
             HStack(spacing: 4) {
-                if let symbol = payload.status.symbol { Image(systemName: symbol).accessibilityHidden(true) }
+                if let symbol = payload.status.symbol {
+                    Image(systemName: symbol).foregroundStyle(payload.status.color).accessibilityHidden(true)
+                }
+                // Amber and green are too faint for words on a light tile.
                 payload.summary.lineLimit(1).minimumScaleFactor(0.8)
+                    .foregroundStyle(payload.status == .waiting || payload.status == .failed ? Theme.label : Theme.secondaryLabel)
             }
             .font(.subheadline.weight(.medium))
-            .foregroundStyle(payload.status.color)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -114,10 +127,6 @@ struct ChatActivityLockScreenView: View {
             HStack(spacing: 12) {
                 ChatActivityMark(status: payload.status)
                 ChatActivityHeadline(payload: payload)
-                ChatActivityTime(payload: payload)
-                    .font(.title3.weight(.medium)).foregroundStyle(Theme.label)
-                    .lineLimit(1).minimumScaleFactor(0.7)
-                    .frame(maxWidth: 72, alignment: .trailing)
             }
             .accessibilityElement(children: .combine)
             if let approval = payload.answerable { ChatActivityButtons(host: payload.host, approval: approval) }

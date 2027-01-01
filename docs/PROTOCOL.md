@@ -140,7 +140,8 @@ On a state change, the host posts `{address, state, event, timestamp}` to
 `<relay>/v1/activity`. `state` is base64 AES-256-GCM (nonce, ciphertext, tag) of:
 
 ```
-{"t": title, "s": status, "b": start time, "c": chat id, "h": host id}
+{"t": title, "s": status, "b": start time, "c": chat id, "h": host id,
+ "r": approval id, "n": tool name, "d": seconds}
 ```
 
 `status` is `working`, `waiting`, `finished`, or `failed`. The first two use an
@@ -148,5 +149,12 @@ On a state change, the host posts `{address, state, event, timestamp}` to
 address, timing and lifecycle metadata, and `content-state: {"sealed": state}`. The
 widget extension authenticates and decrypts the state on the device, including its
 host and chat binding. Final activities remain for five minutes before dismissal.
+
+`r` and `n` are present only while `waiting` for an approval, and name the chat's oldest
+open request. `r` is the same id as in the approval alert and in the request DSH forwards,
+so Allow and Deny on the activity answer exactly that request. When it is answered and
+another is open, the host sends `waiting` again for the next one. `d` is how long the turn
+took on the host's clock, sent once it is over if the host saw it start. The command itself
+is never in the activity. Apps before 1.3.1 ignore these fields.
 
 Tapping an activity opens `dshremote://chat?host=<host id>&chat=<chat id>`.

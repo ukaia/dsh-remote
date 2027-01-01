@@ -39,7 +39,7 @@ struct ChatActivityWidget: Widget {
                 DynamicIslandExpandedRegion(.bottom) {
                     if let payload {
                         VStack(spacing: 10) {
-                            ChatActivityHeadline(payload: payload).accessibilityElement(children: .combine)
+                            ChatActivityHeadline(payload: payload, showsTime: false).accessibilityElement(children: .combine)
                             if let approval = payload.answerable { ChatActivityButtons(host: payload.host, approval: approval) }
                         }
                         .dynamicTypeSize(...DynamicTypeSize.xLarge)

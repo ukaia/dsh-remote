@@ -93,6 +93,7 @@ Work from the root of your own worktree (see "One worktree per session" in `AGEN
 Start with a preview: it needs no simulator session and no paired computer. `ios/Sources/Views/Shared/ScreenPreviews.swift` has the main screens with sample data.
 
 - Call `mcp__xcode__RenderPreview` with `DSHRemote/Sources/Views/Shared/ScreenPreviews.swift` and the preview's position in the file, counted from 0. Render one at a time, and check that `displayName` in the reply is the preview you wanted.
+- Run `scripts/ios.sh build` after an edit, before rendering. A render right after an edit has shown the code from before it.
 - Name the device in `preferredRenderDestination`, using an `identifier` from the reply's `renderDestinations`. Otherwise it uses whatever device the project was last set to. The first render on a device can time out; try again once.
 - **A Duo preview does not draw the side rail, the status bar, or their safe area.** It shows a bottom bar instead, and the camera covers the corner button. The real app shows the rail. Never change the layout because of this; check bars and the rail on the simulator only.
 - Read the image with `read_image`. Its filename has a special space before AM or PM, so copy it to a plain name first: `cp "$(ls -t <folder>/*.png | head -1)" /tmp/preview.png`.
