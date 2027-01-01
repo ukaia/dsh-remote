@@ -96,6 +96,10 @@ extension View {
         foregroundStyle(Theme.label, Theme.secondaryLabel, Theme.tertiaryLabel)
     }
 
+    /// For a menu inside `contentColors`. iOS draws a menu's icons once, and always in the light
+    /// version of a color like those in `Theme`, so they came out dark on dark. Its own color adapts.
+    func menuIconColors() -> some View { foregroundStyle(Color.primary) }
+
     func listCanvas() -> some View {
         scrollContentBackground(.hidden).background(Theme.canvas)
             .listItemTint(Theme.secondaryLabel)

@@ -96,7 +96,7 @@ private struct Composer: View {
         } label: {
             Label("Add", systemImage: "plus").labelStyle(.iconOnly).font(.body).foregroundStyle(Theme.label).frame(width: 36, height: 36).background(Theme.inset, in: .circle)
         }
-        .foregroundStyle(.primary)
+        .menuIconColors()
     }
 
     private var modelTitle: String {
@@ -150,6 +150,7 @@ private struct SendButton: View {
                 Button("Queue for Next Turn", systemImage: "text.append", action: send)
                 Button("Stop DSH", systemImage: "stop", role: .destructive) { runner.run { try await chat.stop() } }
             } label: { icon("arrow.up", label: "Send") } primaryAction: { send() }
+                .menuIconColors()
         } else {
             Button(action: send) { icon("arrow.up", label: "Send") }.disabled(isEmpty || chat.isSending).opacity(isEmpty ? 0.3 : 1)
         }
@@ -300,11 +301,14 @@ private struct QueueView: View {
                     Image(systemName: prompt.isSteering ? "arrow.turn.down.right" : "text.append").foregroundStyle(.secondary)
                     Text(prompt.text).lineLimit(1)
                     Spacer()
-                    Menu("Queued Message", systemImage: "ellipsis") {
+                    Menu {
                         if !prompt.isSteering, chat.isRunning { Button("Send Now", systemImage: "arrow.turn.down.right") { update(prompt, ["kind": "steer"]) } }
                         Button("Edit", systemImage: "pencil") { text = prompt.text; editing = prompt }
                         Button("Remove", systemImage: "trash", role: .destructive) { update(prompt, ["kind": "remove"]) }
+                    } label: {
+                        Label("Queued Message", systemImage: "ellipsis").foregroundStyle(Theme.label)
                     }
+                    .menuIconColors()
                     .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44).contentShape(.rect)
                 }
                 .font(.subheadline).padding(.horizontal, 14).padding(.vertical, 4)

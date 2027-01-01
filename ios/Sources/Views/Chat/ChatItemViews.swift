@@ -33,7 +33,7 @@ private struct PromptBubble: View {
                     .textSelection(.enabled)
                     .padding(.horizontal, 16).padding(.vertical, 11)
                     .background(Theme.bubble, in: .rect(cornerRadius: Theme.Radius.extraLarge))
-                    .contextMenu { CopyButton(text: text) }
+                    .contextMenu { CopyButton(text: text).menuIconColors() }
             }
         }
         .padding(.leading, 40).frame(maxWidth: .infinity, alignment: .trailing)
@@ -55,7 +55,7 @@ private struct AnswerView: View {
         VStack(alignment: .leading, spacing: 14) {
             MarkdownView(blocks: blocks)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .contextMenu { CopyButton(text: source); ShareLink(item: source); branch }
+                .contextMenu { Group { CopyButton(text: source); ShareLink(item: source); branch }.menuIconColors() }
             if showsActions {
                 HStack(spacing: 4) {
                     Group { CopyButton(text: source); ShareLink(item: source); branch }
