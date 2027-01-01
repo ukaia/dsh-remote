@@ -78,8 +78,8 @@ final class Notifications {
     }
 
     /// ActivityKit has one token per activity; alerts remain controlled separately by `isOn`.
-    func activityRequest(for host: String, chat: String, token: String, startedAt: Int, id: String) async -> JSON? {
-        guard isAvailable, let key = PushKeys.key(for: host), let address = await address(for: token) else { return nil }
+    func activityRequest(chat: String, key: Data, token: String, startedAt: Int, id: String) async -> JSON? {
+        guard isAvailable, let address = await address(for: token) else { return nil }
         return [
             "chat": JSON(chat), "relay": JSON(relay), "address": JSON(address),
             "key": JSON(key.base64EncodedString()), "startedAt": JSON(startedAt), "activity": JSON(id),

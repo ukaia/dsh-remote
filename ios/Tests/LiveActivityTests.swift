@@ -21,6 +21,16 @@ import Testing
         #expect(ChatActivityPayload.open(state, host: payload.host, chat: payload.chat, key: Data(repeating: 8, count: 32)) == nil)
     }
 
+    /// What the Lock Screen has: the activity itself, and no Keychain item for the computer.
+    @Test func aTileIsReadableWithoutTheKeychain() throws {
+        let host = "never-paired-\(UUID().uuidString)"
+        let tile = ChatActivityPayload(title: "Release checklist", status: .working, startedAt: 1_800_000_000, chat: "c", host: host)
+        let state = try #require(tile.sealed(with: key))
+        #expect(PushKeys.load(host) == nil)
+        #expect(ChatActivityPayload.open(state, attributes: ChatActivityAttributes(host: host, chat: "c", key: key)) == tile)
+        #expect(ChatActivityPayload.open(state, attributes: ChatActivityAttributes(host: host, chat: "c", key: nil)) == nil)
+    }
+
     @Test func keepsContentWithinTheActivityLimit() throws {
         let long = ChatActivityPayload(title: String(repeating: "x", count: 500), status: .working, startedAt: 1, chat: "c", host: "h")
         let state = try #require(long.sealed(with: key))
@@ -88,5 +98,21 @@ import Testing
         #expect(ChatActivityLifecycle.isOrphan(chatExists: false, listReceived: true))
         #expect(!ChatActivityLifecycle.isOrphan(chatExists: false, listReceived: false))
         #expect(!ChatActivityLifecycle.isOrphan(chatExists: true, listReceived: true))
+    }
+
+    @Test func keepsOnlyTheNewestRunningTile() {
+        let finished = ChatActivityLifecycle.Tile(id: "finished", isLive: false, startedAt: 30)
+        let older = ChatActivityLifecycle.Tile(id: "older", isLive: true, startedAt: 10)
+        let newer = ChatActivityLifecycle.Tile(id: "newer", isLive: true, startedAt: 20)
+        #expect(ChatActivityLifecycle.tileToKeep([finished, older, newer]) == "newer")
+        #expect(ChatActivityLifecycle.tileToKeep([finished]) == "finished")
+        #expect(ChatActivityLifecycle.tileToKeep([]) == nil)
+    }
+
+    @Test func neverKeepsATileThatCannotBeRead() {
+        let unreadable = ChatActivityLifecycle.Tile(id: "unreadable", isLive: true, startedAt: nil)
+        let finished = ChatActivityLifecycle.Tile(id: "finished", isLive: false, startedAt: 5)
+        #expect(ChatActivityLifecycle.tileToKeep([unreadable]) == nil)
+        #expect(ChatActivityLifecycle.tileToKeep([unreadable, finished]) == "finished")
     }
 }

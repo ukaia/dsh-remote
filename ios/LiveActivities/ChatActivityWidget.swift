@@ -15,12 +15,11 @@ struct ChatActivityWidget: Widget {
                 ChatActivityLockScreenView(payload: payload)
                     .widgetURL(context.attributes.deepLink)
             } else {
-                ContentUnavailableView(
-                    "DSH Remote",
-                    systemImage: "circle.dotted",
-                    description: Text("Open the app to restore this activity.")
-                )
-                .widgetURL(context.attributes.deepLink)
+                Label("Open DSH Remote to see this chat.", systemImage: "circle.dotted")
+                    .font(.subheadline)
+                    .padding()
+                    .contentColors()
+                    .widgetURL(context.attributes.deepLink)
             }
         } dynamicIsland: { context in
             let payload = ChatActivityPayload.open(context.state, attributes: context.attributes)
@@ -29,7 +28,7 @@ struct ChatActivityWidget: Widget {
                     if let payload {
                         ChatActivityExpandedView(payload: payload)
                     } else {
-                        Text("Open DSH Remote to restore this activity.").font(.caption)
+                        Text("Open DSH Remote to see this chat.").font(.caption)
                     }
                 }
             } compactLeading: {

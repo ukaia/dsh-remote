@@ -10,6 +10,9 @@ struct ChatActivityAttributes: ActivityAttributes {
 
     var host: String
     var chat: String
+    /// Made for this activity alone. The attributes stay on the device, while the Keychain could not
+    /// be read from a Live Activity on a real phone. Activities of older versions have none.
+    var key: Data?
 
     var deepLink: URL? { ChatActivityLink(host: host, chat: chat)?.url }
 }
@@ -57,7 +60,7 @@ struct ChatActivityPayload: Codable, Hashable, Sendable {
     }
 
     static func open(_ state: ChatActivityAttributes.ContentState, attributes: ChatActivityAttributes) -> ChatActivityPayload? {
-        guard let key = PushKeys.load(attributes.host) else { return nil }
+        guard let key = attributes.key else { return nil }
         return open(state, host: attributes.host, chat: attributes.chat, key: key)
     }
 }

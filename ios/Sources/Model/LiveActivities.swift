@@ -1,4 +1,5 @@
 @preconcurrency import ActivityKit
+import CryptoKit
 import Foundation
 
 @MainActor
@@ -32,6 +33,19 @@ enum ChatActivityLifecycle {
     static func isOrphan(chatExists: Bool, listReceived: Bool) -> Bool {
         listReceived && !chatExists
     }
+
+    struct Tile {
+        var id: String
+        var isLive: Bool
+        /// Nil when the tile cannot be read.
+        var startedAt: Int?
+    }
+
+    /// There is one tile at a time: a running turn before a finished one, then the newest.
+    static func tileToKeep(_ tiles: [Tile]) -> String? {
+        tiles.filter { $0.startedAt != nil }
+            .max { ($0.isLive ? 1 : 0, $0.startedAt ?? 0) < ($1.isLive ? 1 : 0, $1.startedAt ?? 0) }?.id
+    }
 }
 
 /// Starts activities for new foreground turns and keeps activities that survived an app launch in sync.
@@ -59,6 +73,11 @@ final class LiveActivities {
         guard active else { return }
         // Re-register an unchanged token to replay current state and recover from a relay address change.
         registeredTokens.removeAll()
+        // Also clears what an older version left behind: several tiles, or ones that cannot be read.
+        endAll(except: ChatActivityLifecycle.tileToKeep(Activity<ChatActivityAttributes>.activities.map {
+            .init(id: $0.id, isLive: acceptsUpdates($0),
+                  startedAt: ChatActivityPayload.open($0.content.state, attributes: $0.attributes)?.startedAt)
+        }))
         for session in sessions { reconcile(session) }
     }
 
@@ -108,6 +127,14 @@ final class LiveActivities {
         }
     }
 
+    /// The observer of each one tells its computer to stop sending updates.
+    private func endAll(except kept: String?) {
+        for activity in Activity<ChatActivityAttributes>.activities where activity.id != kept {
+            if acceptsUpdates(activity) { ending.insert(activity.id) }
+            enqueue(activity) { await activity.end(nil, dismissalPolicy: .immediate) }
+        }
+    }
+
     func endAll(on host: String) async {
         for activity in Activity<ChatActivityAttributes>.activities where activity.attributes.host == host {
             await activity.end(nil, dismissalPolicy: .immediate)
@@ -128,20 +155,17 @@ final class LiveActivities {
         guard isActive, Notifications.shared.isAvailable, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         let startedAt = Int(Date.now.timeIntervalSince1970)
         let payload = payload(for: chat, in: session, startedAt: startedAt)
-        guard let key = PushKeys.key(for: session.id), let state = payload.sealed(with: key) else { return }
+        let key = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
+        guard let state = payload.sealed(with: key) else { return }
         do {
             let activity = try Activity<ChatActivityAttributes>.request(
-                attributes: ChatActivityAttributes(host: session.id, chat: chat.id),
+                attributes: ChatActivityAttributes(host: session.id, chat: chat.id, key: key),
                 content: ActivityContent(state: state, staleDate: nil, relevanceScore: relevance(of: payload.status)),
                 pushType: .token
             )
             turns[activity.id] = chat.completedTurn
             observe(activity, in: session)
-            // The tile of the turn before would stay beside this one.
-            for old in Activity<ChatActivityAttributes>.activities
-                where old.attributes.host == session.id && old.attributes.chat == chat.id && old.id != activity.id {
-                enqueue(old) { await old.end(nil, dismissalPolicy: .immediate) }
-            }
+            endAll(except: activity.id)
         } catch {
             // ActivityKit denies unsupported devices and a person's Live Activity setting here.
         }
@@ -155,7 +179,7 @@ final class LiveActivities {
             return
         }
         let next = payload(for: chat, in: session, startedAt: old.startedAt)
-        if old != next, let key = PushKeys.key(for: session.id), let state = next.sealed(with: key) {
+        if old != next, let key = activity.attributes.key, let state = next.sealed(with: key) {
             enqueue(activity) {
                 await activity.update(ActivityContent(state: state, staleDate: nil, relevanceScore: self.relevance(of: next.status)))
             }
@@ -169,7 +193,7 @@ final class LiveActivities {
         guard let startedAtTurn = turns[activity.id],
               ChatActivityCompletion.isFinal(completedTurn: chat.completedTurn, startedAtTurn: startedAtTurn, failed: chat.hasFailed) else { return }
         guard let old = ChatActivityPayload.open(activity.content.state, attributes: activity.attributes),
-              let key = PushKeys.key(for: session.id) else {
+              let key = activity.attributes.key else {
             ending.insert(activity.id)
             enqueue(activity) { await activity.end(nil, dismissalPolicy: .immediate) }
             return
@@ -236,8 +260,9 @@ final class LiveActivities {
         guard activity.activityState == .active || activity.activityState == .stale,
               registeredTokens[activity.id] != hex,
               let payload = ChatActivityPayload.open(activity.content.state, attributes: activity.attributes),
+              let key = activity.attributes.key,
               let request = await Notifications.shared.activityRequest(
-                for: session.id, chat: activity.attributes.chat, token: hex, startedAt: payload.startedAt, id: activity.id
+                chat: activity.attributes.chat, key: key, token: hex, startedAt: payload.startedAt, id: activity.id
               ) else { return }
         if (try? await session.call("bridge/activity", request, timeout: .seconds(15))) != nil {
             registeredTokens[activity.id] = hex

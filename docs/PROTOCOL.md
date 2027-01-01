@@ -129,9 +129,10 @@ included. Failed replies and scheduled tasks keep their status messages.
 ## Live Activities
 
 While the app is in the foreground, starting a turn also starts a Live Activity for
-that chat when the person and build allow it. The app registers the activity's own
+that chat when the person and build allow it, and ends any other, so there is one tile
+at a time. The app registers the activity's own
 ActivityKit token through `/v1/register` and gives the host computer the sealed
-address, the chat id, the per-computer encryption key, and the activity's Unix start
+address, the chat id, a key made for this one activity, and the activity's Unix start
 time. Registrations survive a plug-in restart and are removed when the activity ends,
 is dismissed, or is unregistered.
 
