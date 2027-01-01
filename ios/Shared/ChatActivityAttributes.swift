@@ -10,12 +10,20 @@ struct ChatActivityAttributes: ActivityAttributes {
 
     var host: String
     var chat: String
+    /// Made for this activity alone. The attributes stay on the device, while the Keychain could not
+    /// be read from a Live Activity on a real phone. Activities of older versions have none.
+    var key: Data?
 
     var deepLink: URL? { ChatActivityLink(host: host, chat: chat)?.url }
 }
 
 enum ChatActivityStatus: String, Codable, Hashable, Sendable {
     case working, waiting, finished, failed
+}
+
+/// What became of an answer given on the tile, until the computer confirms it.
+enum ChatActivityAnswer: String, Codable, Hashable, Sendable {
+    case sending, failed
 }
 
 /// The plug-in and both iOS targets share this exact JSON shape and AES-GCM representation.
@@ -26,19 +34,48 @@ struct ChatActivityPayload: Codable, Hashable, Sendable {
     var startedAt: Int
     var chat: String
     var host: String
+    /// The one request the tile's buttons answer. Questions, and older plug-ins, have none.
+    var approval: String?
+    var tool: String?
+    /// Only ever set on this device.
+    var answer: ChatActivityAnswer?
+    /// How long a finished turn took.
+    var seconds: Int?
 
     enum CodingKeys: String, CodingKey {
-        case title = "t", status = "s", startedAt = "b", chat = "c", host = "h"
+        case title = "t", status = "s", startedAt = "b", chat = "c", host = "h", approval = "r", tool = "n", answer = "a", seconds = "d"
     }
+
+    /// Once answered, or when the answer could not be sent, the buttons are gone.
+    var answerable: String? { status == .waiting && answer == nil ? approval : nil }
 
     var startDate: Date { Date(timeIntervalSince1970: TimeInterval(startedAt)) }
 
-    init(title: String, status: ChatActivityStatus, startedAt: Int, chat: String, host: String) {
+    init(title: String, status: ChatActivityStatus, startedAt: Int, chat: String, host: String,
+         approval: String? = nil, tool: String? = nil, answer: ChatActivityAnswer? = nil, seconds: Int? = nil) {
         self.title = String(title.prefix(120))
         self.status = status
         self.startedAt = startedAt
         self.chat = chat
         self.host = host
+        self.approval = approval
+        self.tool = tool
+        self.answer = answer
+        self.seconds = seconds
+    }
+
+    /// The tile after one of its buttons was used: sending, failed, or nil once the computer took the answer.
+    /// Nil when it shows something else by now.
+    func answering(_ request: String, with answer: ChatActivityAnswer?) -> ChatActivityPayload? {
+        guard status == .waiting, approval == request else { return nil }
+        var next = self
+        next.answer = answer
+        if answer == nil {
+            next.status = .working
+            next.approval = nil
+            next.tool = nil
+        }
+        return next
     }
 
     func sealed(with key: Data) -> ChatActivityAttributes.ContentState? {
@@ -57,7 +94,7 @@ struct ChatActivityPayload: Codable, Hashable, Sendable {
     }
 
     static func open(_ state: ChatActivityAttributes.ContentState, attributes: ChatActivityAttributes) -> ChatActivityPayload? {
-        guard let key = PushKeys.load(attributes.host) else { return nil }
+        guard let key = attributes.key else { return nil }
         return open(state, host: attributes.host, chat: attributes.chat, key: key)
     }
 }

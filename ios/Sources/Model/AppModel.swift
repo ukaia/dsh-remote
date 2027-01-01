@@ -44,6 +44,13 @@ final class AppModel {
         try await session.answerNotification(id, with: outcome)
     }
 
+    /// The tile itself says how it went, since its buttons work without notifications being on.
+    func answerFromTile(_ id: String, on host: String, outcome: String) async {
+        guard await LiveActivities.shared.beginAnswer(id, on: host) else { return }
+        let sent = (try? await answerApproval(id, on: host, outcome: outcome)) != nil
+        await LiveActivities.shared.finishAnswer(id, on: host, sent: sent)
+    }
+
     func isShowing(chat: String?, on host: String?) -> Bool {
         chat != nil && chat == visibleChat && host == selected?.id
     }

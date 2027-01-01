@@ -61,6 +61,9 @@ const unseal = (text, key) => {
   return Buffer.concat([cipher.update(data.subarray(12, -16)), cipher.final()]).toString()
 }
 
+/** Activity events without what is waited for and for how long it ran, which have their own tests. */
+const plain = events => events.map(({ ask: _ask, seconds: _seconds, ...event }) => event)
+
 /** A minimal cordis-like event bus with waterfall and emit, plus a scripted session list. */
 function activityWorld(items = []) {
   const listeners = new Map()
@@ -901,7 +904,7 @@ test('a new activity replays its own turn terminal state after an older generati
     await waitFor(() => sent.length === 1)
     assert.equal(sent[0].body.address, 'addr-b')
     assert.equal(sent[0].body.event, 'end')
-    assert.deepEqual(JSON.parse(unseal(sent[0].body.state, key)), { t: 'Main chat', s: 'finished', b: 1_800_000_000, c: 'main-1', h: activityStore.identity.hostId })
+    assert.deepEqual(JSON.parse(unseal(sent[0].body.state, key)), { t: 'Main chat', s: 'finished', b: 1_800_000_000, c: 'main-1', h: activityStore.identity.hostId, d: 1 })
     await waitFor(() => activityStore.get(phone.device).activity === undefined)
   } finally {
     await phone?.close()
@@ -1151,7 +1154,7 @@ test('activity middleware passes sync and async answers through and resumes work
   const events = []
   watchActivity(world.ctx, world.gateway, event => events.push(event), () => clock)
   const session = { id: 'main-1' }
-  const take = () => events.splice(0)
+  const take = () => plain(events.splice(0))
 
   world.emit('session/event', session, { type: 'turn/start' })
   await settle()
@@ -1229,7 +1232,7 @@ test('activity requests map helpers to the main chat and helper turn boundaries 
   const world = activityWorld(items)
   const events = []
   watchActivity(world.ctx, world.gateway, event => events.push(event), () => 1_800_000_000_000)
-  const take = () => events.splice(0)
+  const take = () => plain(events.splice(0))
   const main = { id: 'main-1' }
   const helper = { id: 'helper-1' }
 
@@ -1278,11 +1281,11 @@ test('a helper waiting request resumes working when only the helper session is a
   let release
   const asked = world.waterfall('approval/request', { agent: { session: helper }, toolName: 'bash' }, () => new Promise(resolve => { release = () => resolve('allowed-once') }))
   await settle()
-  assert.deepEqual(events.splice(0), [{ chat: 'main-1', title: 'Main chat', status: 'waiting', timestamp: 1_800_000_000 }])
+  assert.deepEqual(plain(events.splice(0)), [{ chat: 'main-1', title: 'Main chat', status: 'waiting', timestamp: 1_800_000_000 }])
   release()
   assert.equal(await asked, 'allowed-once')
   await settle()
-  assert.deepEqual(events, [{ chat: 'main-1', title: 'Main chat', status: 'working', timestamp: 1_800_000_000 }])
+  assert.deepEqual(plain(events), [{ chat: 'main-1', title: 'Main chat', status: 'working', timestamp: 1_800_000_000 }])
 })
 
 test('a waiting request resumes working after a watcher reload unless a turn end was observed', async () => {
@@ -1298,11 +1301,11 @@ test('a waiting request resumes working after a watcher reload unless a turn end
   let releaseMain
   const mainAsked = reloaded.waterfall('approval/request', { agent: { session: { id: 'main-1' } }, toolName: 'bash' }, () => new Promise(resolve => { releaseMain = () => resolve('allowed-once') }))
   await settle()
-  assert.deepEqual(resumed.splice(0), [{ chat: 'main-1', title: 'Main chat', status: 'waiting', timestamp: 1_800_000_000 }])
+  assert.deepEqual(plain(resumed.splice(0)), [{ chat: 'main-1', title: 'Main chat', status: 'waiting', timestamp: 1_800_000_000 }])
   releaseMain()
   assert.equal(await mainAsked, 'allowed-once')
   await settle()
-  assert.deepEqual(resumed, [{ chat: 'main-1', title: 'Main chat', status: 'working', timestamp: 1_800_000_000 }])
+  assert.deepEqual(plain(resumed), [{ chat: 'main-1', title: 'Main chat', status: 'working', timestamp: 1_800_000_000 }])
 
   // A turn/end observed for the original helper session suppresses its late working update.
   const helperEnded = activityWorld(items)
@@ -1328,7 +1331,7 @@ test('a waiting request resumes working after a watcher reload unless a turn end
   parentEvents.splice(0)
   parentEnded.emit('session/event', { id: 'main-1' }, { type: 'turn/end', data: {} })
   await settle()
-  assert.deepEqual(parentEvents.splice(0), [{ chat: 'main-1', title: 'Main chat', status: 'finished', timestamp: 1_800_000_000 }])
+  assert.deepEqual(plain(parentEvents.splice(0)), [{ chat: 'main-1', title: 'Main chat', status: 'finished', timestamp: 1_800_000_000 }])
   releaseParent()
   assert.equal(await parentAsked, 'allowed-once')
   await settle()
@@ -1357,7 +1360,7 @@ test('answering one helper request waits for every other pending request mapped 
   ]
   const world = activityWorld(items)
   const events = []
-  const take = () => events.splice(0)
+  const take = () => plain(events.splice(0))
   watchActivity(world.ctx, world.gateway, event => events.push(event), () => 1_800_000_000_000)
   world.emit('session/event', { id: 'main-1' }, { type: 'turn/start' })
   await settle()
@@ -1374,7 +1377,7 @@ test('answering one helper request waits for every other pending request mapped 
   releaseOne()
   assert.equal(await one, 'allowed-once')
   await settle()
-  assert.deepEqual(take(), [])
+  assert.deepEqual(take(), [{ chat: 'main-1', title: 'Main chat', status: 'waiting', timestamp: 1_800_000_000 }])
   releaseTwo()
   assert.equal(await two, 'yes')
   await settle()
@@ -1390,11 +1393,77 @@ test('answering one helper request waits for every other pending request mapped 
   rejectThree(reason)
   await assert.rejects(three, error => error === reason)
   await settle()
-  assert.deepEqual(take(), [])
+  assert.deepEqual(take(), [{ chat: 'main-1', title: 'Main chat', status: 'waiting', timestamp: 1_800_000_000 }])
   releaseFour()
   assert.equal(await four, 'allowed-once')
   await settle()
   assert.deepEqual(take(), [{ chat: 'main-1', title: 'Main chat', status: 'working', timestamp: 1_800_000_000 }])
+})
+
+test('a waiting activity names the oldest approval exactly and moves on when it is answered', async () => {
+  const items = [
+    { sessionId: 'main-1', origin: 'agent', projections: { values: { title: 'Main chat' } } },
+    { sessionId: 'helper-1', origin: 'subagent', parentSessionId: 'main-1', projections: { values: { title: 'Helper' } } },
+  ]
+  const world = activityWorld(items)
+  const events = []
+  const alerts = []
+  const asks = () => events.splice(0).map(event => [event.status, event.ask])
+  // The same order as the plug-in's entry, where the activity listener runs before the alert one.
+  watch(world.ctx, alert => alerts.push(alert))
+  watchActivity(world.ctx, world.gateway, event => events.push(event), () => 1_800_000_000_000)
+  world.emit('session/event', { id: 'main-1' }, { type: 'turn/start' })
+  await settle()
+  asks()
+
+  const ask = (event, session, extra) => {
+    const request = { agent: { session: { id: session } }, ...extra }
+    const answer = deferred()
+    const result = world.waterfall(event, request, () => answer.promise)
+    return { request, answer, result }
+  }
+  const one = ask('approval/request', 'main-1', { toolName: 'bash' })
+  const two = ask('approval/request', 'helper-1', { toolName: 'write' })
+  const three = ask('user-questions/request', 'main-1', { questions: [{ question: 'Color?' }] })
+  await settle()
+  const first = { approval: one.request.dshRemoteApprovalId, tool: 'bash' }
+  const second = { approval: two.request.dshRemoteApprovalId, tool: 'write' }
+  assert.match(first.approval, /^[0-9a-f-]{36}$/)
+  assert.notEqual(first.approval, second.approval)
+  // The alert, the tile, and the request DSH forwards all carry the same ID.
+  assert.deepEqual(alerts.map(alert => alert.approval), [first.approval, second.approval, undefined])
+  assert.deepEqual(asks(), [['waiting', first], ['waiting', first], ['waiting', first]])
+
+  one.answer.resolve('allowed-once')
+  await one.result; await settle()
+  assert.deepEqual(asks(), [['waiting', second]])
+  two.answer.reject(new Error('cancelled'))
+  await assert.rejects(two.result); await settle()
+  // A question has nothing to allow.
+  assert.deepEqual(asks(), [['waiting', undefined]])
+  three.answer.resolve('blue')
+  await three.result; await settle()
+  assert.deepEqual(asks(), [['working', undefined]])
+})
+
+test('the sealed activity state carries an approval only while waiting, and the turn length once over', async () => {
+  const activityStore = new BridgeStore(join(directory, 'activity-ask'))
+  const key = Buffer.alloc(32, 7).toString('base64')
+  activityStore.add({ id: 'phone', publicKey: 'x', name: 'Phone', model: 'iPhone', pairedAt: 1, lastSeenAt: 1 })
+  activityStore.setActivity('phone', { chat: 'c', relay: 'https://relay.test', address: 'a', key, startedAt: 1_800_000_000 })
+  const sent = []
+  const post = async (_url, init) => { const body = JSON.parse(init.body); sent.push({ body, state: JSON.parse(unseal(body.state, key)) }); return new Response('{}', { status: 200 }) }
+  const ask = { approval: 'request-1', tool: 'bash' }
+  for (const [status, timestamp] of [['waiting', 1_800_000_010], ['working', 1_800_000_020], ['finished', 1_800_000_090]]) {
+    await deliverActivity(activityStore, { chat: 'c', title: 'Chat', status, timestamp, ask, seconds: 80 }, post)
+  }
+  const base = { t: 'Chat', b: 1_800_000_000, c: 'c', h: activityStore.identity.hostId }
+  assert.deepEqual(sent.map(item => item.state), [
+    { ...base, s: 'waiting', r: 'request-1', n: 'bash' },
+    { ...base, s: 'working' },
+    { ...base, s: 'finished', d: 80 },
+  ])
+  assert.ok(sent.every(item => !JSON.stringify(item.body).includes('request-1')))
 })
 
 test('activity tracks turn state without registrations and avoids chat lookups until a request needs mapping', async () => {
@@ -1409,7 +1478,7 @@ test('activity tracks turn state without registrations and avoids chat lookups u
   const events = []
   let clock = 1_800_000_000_000
   watchActivity(quiet.ctx, quiet.gateway, event => events.push(event), () => clock, () => false)
-  const take = () => events.splice(0)
+  const take = () => plain(events.splice(0))
 
   quiet.emit('session/event', { id: 'main-1' }, { type: 'turn/start' })
   assert.equal(calls, 0)
@@ -1440,7 +1509,7 @@ test('activity events fall back to the generic title when chat lookup fails', as
   watchActivity(world.ctx, world.gateway, event => events.push(event), () => 1_800_000_000_000)
   world.emit('session/event', { id: 'solo' }, { type: 'turn/start' })
   await settle()
-  assert.deepEqual(events, [{ chat: 'solo', title: 'DeepSeek Harness', status: 'working', timestamp: 1_800_000_000 }])
+  assert.deepEqual(plain(events), [{ chat: 'solo', title: 'DeepSeek Harness', status: 'working', timestamp: 1_800_000_000 }])
 })
 
 test('alerts and activity share request middleware without changing sync or async answers', async () => {
@@ -1518,7 +1587,9 @@ test('an early waiting state survives without a token and is replayed when a pho
     assert.equal(sent[0].body.address, 'addr-1')
     assert.equal(sent[0].body.event, 'update')
     assert.equal(sent[0].body.timestamp, 1_800_000_010)
-    assert.deepEqual(JSON.parse(unseal(sent[0].body.state, key)), { t: 'Main chat', s: 'waiting', b: 1_900_000_000, c: 'main-1', h: activityStore.identity.hostId })
+    const { r: approval, ...waiting } = JSON.parse(unseal(sent[0].body.state, key))
+    assert.match(approval, /^[0-9a-f-]{36}$/)
+    assert.deepEqual(waiting, { t: 'Main chat', s: 'waiting', b: 1_900_000_000, c: 'main-1', h: activityStore.identity.hostId, n: 'bash' })
 
     // Answering resumes work for the registered activity with a later timestamp.
     clock = 1_800_000_020_000
@@ -1569,7 +1640,7 @@ test('an early failed state is replayed on registration, retried after a transie
     assert.equal(sent.length, 1)
     assert.equal(sent[0].body.event, 'end')
     assert.equal(sent[0].body.timestamp, 1_800_000_005)
-    assert.deepEqual(JSON.parse(unseal(sent[0].body.state, key)), { t: 'Main chat', s: 'failed', b: 1_900_000_000, c: 'main-1', h: activityStore.identity.hostId })
+    assert.deepEqual(JSON.parse(unseal(sent[0].body.state, key)), { t: 'Main chat', s: 'failed', b: 1_900_000_000, c: 'main-1', h: activityStore.identity.hostId, d: 5 })
     assert.equal(activityStore.get(phone.device).activity?.length, 1)
 
     // Registering again replays the latest terminal state; an accepted end retires it.
@@ -1579,7 +1650,7 @@ test('an early failed state is replayed on registration, retried after a transie
     assert.equal(sent.length, 2)
     assert.equal(sent[1].body.event, 'end')
     assert.equal(sent[1].body.timestamp, 1_800_000_006)
-    assert.deepEqual(JSON.parse(unseal(sent[1].body.state, key)), { t: 'Main chat', s: 'failed', b: 1_900_000_000, c: 'main-1', h: activityStore.identity.hostId })
+    assert.deepEqual(JSON.parse(unseal(sent[1].body.state, key)), { t: 'Main chat', s: 'failed', b: 1_900_000_000, c: 'main-1', h: activityStore.identity.hostId, d: 5 })
     assert.equal(activityStore.get(phone.device).activity, undefined)
   } finally {
     await phone?.close()

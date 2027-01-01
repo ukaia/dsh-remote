@@ -21,6 +21,16 @@ import Testing
         #expect(ChatActivityPayload.open(state, host: payload.host, chat: payload.chat, key: Data(repeating: 8, count: 32)) == nil)
     }
 
+    /// What the Lock Screen has: the activity itself, and no Keychain item for the computer.
+    @Test func aTileIsReadableWithoutTheKeychain() throws {
+        let host = "never-paired-\(UUID().uuidString)"
+        let tile = ChatActivityPayload(title: "Release checklist", status: .working, startedAt: 1_800_000_000, chat: "c", host: host)
+        let state = try #require(tile.sealed(with: key))
+        #expect(PushKeys.load(host) == nil)
+        #expect(ChatActivityPayload.open(state, attributes: ChatActivityAttributes(host: host, chat: "c", key: key)) == tile)
+        #expect(ChatActivityPayload.open(state, attributes: ChatActivityAttributes(host: host, chat: "c", key: nil)) == nil)
+    }
+
     @Test func keepsContentWithinTheActivityLimit() throws {
         let long = ChatActivityPayload(title: String(repeating: "x", count: 500), status: .working, startedAt: 1, chat: "c", host: "h")
         let state = try #require(long.sealed(with: key))
@@ -56,13 +66,62 @@ import Testing
 }
 
 @MainActor @Suite("Live Activity requests") struct LiveActivityRequestTests {
+    private func approval(_ id: String, chat: String) -> PendingRequest {
+        PendingRequest(id: id, chatID: chat, callID: nil, kind: .approval(tool: "bash", reason: "Allow"), notificationID: "answer-\(id)")
+    }
+
     @Test func aHelperRequestBlocksItsParent() {
         let helper = ChatSummary(id: "helper")
         helper.apply(summary: ["origin": "subagent", "parentSessionId": "parent"])
-        let request = PendingRequest(id: "request", chatID: helper.id, callID: nil, kind: .approval(tool: "bash", reason: "Allow"))
-        let requests = [request]
-        #expect(ChatActivityRequestResolver.isWaiting(on: "parent", requests: requests, chats: [helper.id: helper]))
-        #expect(!ChatActivityRequestResolver.isWaiting(on: "another", requests: requests, chats: [helper.id: helper]))
+        let requests = [approval("request", chat: helper.id)]
+        #expect(ChatActivityRequestResolver.request(on: "parent", requests: requests, chats: [helper.id: helper])?.id == "request")
+        #expect(ChatActivityRequestResolver.request(on: "another", requests: requests, chats: [helper.id: helper]) == nil)
+    }
+
+    /// The plug-in does the same, so both put the same request on the tile.
+    @Test func theOldestRequestIsTheOneToAnswer() {
+        let requests = [approval("other", chat: "b"), approval("first", chat: "a"), approval("second", chat: "a")]
+        #expect(ChatActivityRequestResolver.request(on: "a", requests: requests, chats: [:])?.id == "first")
+    }
+}
+
+@Suite("Live Activity answers") struct LiveActivityAnswerTests {
+    private func waiting(_ approval: String?, tool: String? = "bash") -> ChatActivityPayload {
+        ChatActivityPayload(title: "Chat", status: .waiting, startedAt: 1, chat: "c", host: "h", approval: approval, tool: tool)
+    }
+
+    @Test func buttonsNeedOneExactUnansweredRequest() throws {
+        #expect(waiting("one").answerable == "one")
+        #expect(waiting(nil).answerable == nil)
+        #expect(try #require(waiting("one").answering("one", with: .sending)).answerable == nil)
+        #expect(try #require(waiting("one").answering("one", with: .failed)).answerable == nil)
+        var working = waiting("one")
+        working.status = .working
+        #expect(working.answerable == nil)
+    }
+
+    @Test func anAnswerNeverTouchesAnotherRequest() {
+        #expect(waiting("two").answering("one", with: .sending) == nil)
+        #expect(waiting("two").answering("one", with: nil) == nil)
+    }
+
+    @Test func aTakenAnswerPutsTheTurnBackToWork() {
+        let next = waiting("one").answering("one", with: nil)
+        #expect(next == ChatActivityPayload(title: "Chat", status: .working, startedAt: 1, chat: "c", host: "h"))
+    }
+
+    @Test func readsWhatThePlugInSends() throws {
+        let asked = #"{"t":"Chat","s":"waiting","b":1,"c":"c","h":"h","r":"one","n":"bash"}"#
+        #expect(try JSONDecoder().decode(ChatActivityPayload.self, from: Data(asked.utf8)) == waiting("one"))
+        let over = #"{"t":"Chat","s":"finished","b":1,"c":"c","h":"h","d":80}"#
+        #expect(try JSONDecoder().decode(ChatActivityPayload.self, from: Data(over.utf8)).seconds == 80)
+    }
+
+    @Test func theButtonsNeedAnUnlockedPhoneAndStayOutOfShortcuts() {
+        #expect(AnswerApprovalIntent.authenticationPolicy == .requiresLocalDeviceAuthentication)
+        #expect(!AnswerApprovalIntent.isDiscoverable)
+        #expect(PushApproval.outcome(allows: true) == "allowed-once")
+        #expect(PushApproval.outcome(allows: false) == "rejected")
     }
 }
 
@@ -88,5 +147,21 @@ import Testing
         #expect(ChatActivityLifecycle.isOrphan(chatExists: false, listReceived: true))
         #expect(!ChatActivityLifecycle.isOrphan(chatExists: false, listReceived: false))
         #expect(!ChatActivityLifecycle.isOrphan(chatExists: true, listReceived: true))
+    }
+
+    @Test func keepsOnlyTheNewestRunningTile() {
+        let finished = ChatActivityLifecycle.Tile(id: "finished", isLive: false, startedAt: 30)
+        let older = ChatActivityLifecycle.Tile(id: "older", isLive: true, startedAt: 10)
+        let newer = ChatActivityLifecycle.Tile(id: "newer", isLive: true, startedAt: 20)
+        #expect(ChatActivityLifecycle.tileToKeep([finished, older, newer]) == "newer")
+        #expect(ChatActivityLifecycle.tileToKeep([finished]) == "finished")
+        #expect(ChatActivityLifecycle.tileToKeep([]) == nil)
+    }
+
+    @Test func neverKeepsATileThatCannotBeRead() {
+        let unreadable = ChatActivityLifecycle.Tile(id: "unreadable", isLive: true, startedAt: nil)
+        let finished = ChatActivityLifecycle.Tile(id: "finished", isLive: false, startedAt: 5)
+        #expect(ChatActivityLifecycle.tileToKeep([unreadable]) == nil)
+        #expect(ChatActivityLifecycle.tileToKeep([unreadable, finished]) == "finished")
     }
 }

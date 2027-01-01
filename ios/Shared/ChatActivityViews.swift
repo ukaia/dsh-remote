@@ -1,21 +1,14 @@
+import AppIntents
 import SwiftUI
 
 extension ChatActivityStatus {
-    var label: LocalizedStringResource {
+    /// Beside the text, so the color is never the only sign. Working has the running timer instead.
+    var symbol: String? {
         switch self {
-        case .working: "Working"
-        case .waiting: "Waiting for you"
-        case .finished: "Finished"
-        case .failed: "Failed"
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .working: "circle.dotted"
-        case .waiting: "questionmark.circle.fill"
+        case .working: nil
+        case .waiting: "exclamationmark.circle.fill"
         case .finished: "checkmark.circle.fill"
-        case .failed: "exclamationmark.circle.fill"
+        case .failed: "xmark.octagon.fill"
         }
     }
 
@@ -27,77 +20,150 @@ extension ChatActivityStatus {
         case .failed: Theme.danger
         }
     }
-
-    var isLive: Bool { self == .working || self == .waiting }
 }
 
-struct ChatActivitySymbol: View {
-    let status: ChatActivityStatus?
-
-    var body: some View {
-        Image(systemName: status?.symbol ?? "circle.dotted")
-            .font(.title2)
-            .foregroundStyle(status?.color ?? Theme.link)
-            .accessibilityLabel(status.map { Text($0.label) } ?? Text("DSH Remote"))
+extension ChatActivityPayload {
+    var summary: Text {
+        switch status {
+        case .working: Text("Working")
+        case .finished: Text("Finished")
+        case .failed: Text("Stopped with an error")
+        case .waiting:
+            switch answer {
+            case .sending: Text("Sending your answer…")
+            case .failed: Text("Not sent. Open the chat to answer.")
+            case nil: if let tool { Text("\(ToolNames.title(tool)) needs your OK") } else { Text("Waiting for you") }
+            }
+        }
     }
 }
 
-struct ChatActivityLockScreenView: View {
+/// The narwhal in the color of the state.
+struct ChatActivityMark: View {
+    let status: ChatActivityStatus
+    var size: CGFloat = 44
+
+    var body: some View {
+        Image(decorative: "Narwhal").resizable().scaledToFit()
+            .frame(width: size * 0.64)
+            .foregroundStyle(status.color)
+            .frame(width: size, height: size)
+            .background(status.color.opacity(0.18), in: .circle)
+    }
+}
+
+/// Counts while the turn runs or waits. Afterwards it says how long the turn took, when that is known.
+struct ChatActivityTime: View {
     let payload: ChatActivityPayload
 
     var body: some View {
-        HStack(spacing: 12) {
-            ChatActivitySymbol(status: payload.status)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(payload.title).font(.headline).lineLimit(1)
-                HStack(spacing: 6) {
-                    Text(payload.status.label)
-                    if payload.status.isLive {
-                        Text(payload.startDate, style: .timer).monospacedDigit()
-                    }
-                }
-                .font(.subheadline)
-                .foregroundStyle(Theme.secondaryLabel)
+        switch payload.status {
+        case .working, .waiting:
+            // A timer asks for all the width it can get, so its container has to limit it.
+            Text(payload.startDate, style: .timer).monospacedDigit().multilineTextAlignment(.trailing)
+        case .finished, .failed:
+            if let seconds = payload.seconds {
+                Text(Duration.seconds(seconds), format: .units(allowed: [.hours, .minutes, .seconds], width: .narrow, maximumUnitCount: 2))
             }
-            Spacer(minLength: 0)
         }
-        .padding()
-        .contentColors()
-        .accessibilityElement(children: .combine)
     }
 }
 
-struct ChatActivityExpandedView: View {
+/// The time sits beside the title, so what is being asked has the whole width below.
+struct ChatActivityHeadline: View {
     let payload: ChatActivityPayload
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                ChatActivitySymbol(status: payload.status)
-                Text(payload.title).font(.headline).lineLimit(1)
-                Spacer(minLength: 0)
-                if payload.status.isLive {
-                    Text(payload.startDate, style: .timer).monospacedDigit()
-                }
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(payload.title).font(.headline).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                ChatActivityTime(payload: payload)
+                    .font(.subheadline.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7)
+                    .frame(maxWidth: 64, alignment: .trailing)
             }
-            Text(payload.status.label).font(.subheadline).foregroundStyle(Theme.secondaryLabel)
+            .foregroundStyle(Theme.label)
+            HStack(spacing: 4) {
+                if let symbol = payload.status.symbol {
+                    Image(systemName: symbol).foregroundStyle(payload.status.color).accessibilityHidden(true)
+                }
+                // Amber and green are too faint for words on a light tile.
+                payload.summary.lineLimit(1).minimumScaleFactor(0.8)
+                    .foregroundStyle(payload.status == .waiting || payload.status == .failed ? Theme.label : Theme.secondaryLabel)
+            }
+            .font(.subheadline.weight(.medium))
         }
-        .contentColors()
-        .accessibilityElement(children: .combine)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
+/// Deny comes first and Allow is the filled one, as on the card in the chat.
+struct ChatActivityButtons: View {
+    let host: String
+    let approval: String
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button(intent: AnswerApprovalIntent(host: host, approval: approval, allows: false)) {
+                Text("Deny").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.dsh)
+            Button(intent: AnswerApprovalIntent(host: host, approval: approval, allows: true)) {
+                Text("Allow Once").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.dshProminent)
+        }
+        .lineLimit(1).minimumScaleFactor(0.7)
+        // Shows that a tap was taken. Starting the app for it can take a few seconds.
+        .invalidatableContent()
+    }
+}
+
+/// The Lock Screen tile and the expanded island. Neither can be taller than 160 points, and the island
+/// also has to go around the camera, so it all has to fit in one row above the buttons.
+struct ChatActivityTile: View {
+    let payload: ChatActivityPayload
+
+    var body: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 12) {
+                ChatActivityMark(status: payload.status)
+                ChatActivityHeadline(payload: payload)
+            }
+            .accessibilityElement(children: .combine)
+            if let approval = payload.answerable { ChatActivityButtons(host: payload.host, approval: approval) }
+        }
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+    }
+}
+
+/// The right end of the island: the timer, or what happened once it needs a look.
 struct ChatActivityCompactTrailingView: View {
     let payload: ChatActivityPayload
 
     var body: some View {
-        if payload.status.isLive {
-            Text(payload.startDate, style: .timer)
-                .monospacedDigit()
-                .lineLimit(1)
-                .frame(maxWidth: 64)
+        if let symbol = payload.status.symbol {
+            Image(systemName: symbol).foregroundStyle(payload.status.color).accessibilityLabel(payload.summary)
         } else {
-            ChatActivitySymbol(status: payload.status)
+            ChatActivityTime(payload: payload)
+                .font(.caption)
+                // The closed iPhone Duo stands the island on its side, about 37 points wide.
+                .lineLimit(1).minimumScaleFactor(0.5)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 64)
+        }
+    }
+}
+
+/// The narwhal alone, or the symbol when there is no room for both.
+struct ChatActivityMinimalView: View {
+    let status: ChatActivityStatus
+    var showsSymbol = true
+
+    var body: some View {
+        if showsSymbol, let symbol = status.symbol {
+            Image(systemName: symbol).foregroundStyle(status.color)
+        } else {
+            Image(decorative: "Narwhal").resizable().scaledToFit().frame(width: 22).foregroundStyle(status.color)
         }
     }
 }

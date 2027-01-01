@@ -91,10 +91,12 @@ enum PushApproval {
         ], intentIdentifiers: [])
     }
 
+    static func outcome(allows: Bool) -> String { allows ? "allowed-once" : "rejected" }
+
     static func outcome(for action: String) -> String? {
         switch action {
-        case allowAction: "allowed-once"
-        case denyAction: "rejected"
+        case allowAction: outcome(allows: true)
+        case denyAction: outcome(allows: false)
         default: nil
         }
     }
