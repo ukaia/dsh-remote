@@ -34,7 +34,7 @@ struct ChatActivityPayload: Codable, Hashable, Sendable {
     var startedAt: Int
     var chat: String
     var host: String
-    /// The one request the tile's buttons answer. Questions, and plug-ins before 1.4.0, have none.
+    /// The one request the tile's buttons answer. Questions, and older plug-ins, have none.
     var approval: String?
     var tool: String?
     /// Only ever set on this device.

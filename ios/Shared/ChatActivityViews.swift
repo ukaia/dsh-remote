@@ -72,17 +72,14 @@ struct ChatActivityTime: View {
 /// The time sits beside the title, so what is being asked has the whole width below.
 struct ChatActivityHeadline: View {
     let payload: ChatActivityPayload
-    var showsTime = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(payload.title).font(.headline).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                if showsTime {
-                    ChatActivityTime(payload: payload)
-                        .font(.subheadline.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7)
-                        .frame(maxWidth: 64, alignment: .trailing)
-                }
+                ChatActivityTime(payload: payload)
+                    .font(.subheadline.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7)
+                    .frame(maxWidth: 64, alignment: .trailing)
             }
             .foregroundStyle(Theme.label)
             HStack(spacing: 4) {
@@ -116,14 +113,18 @@ struct ChatActivityButtons: View {
             .buttonStyle(.dshProminent)
         }
         .lineLimit(1).minimumScaleFactor(0.7)
+        // Shows that a tap was taken. Starting the app for it can take a few seconds.
+        .invalidatableContent()
     }
 }
 
-struct ChatActivityLockScreenView: View {
+/// The Lock Screen tile and the expanded island. Neither can be taller than 160 points, and the island
+/// also has to go around the camera, so it all has to fit in one row above the buttons.
+struct ChatActivityTile: View {
     let payload: ChatActivityPayload
 
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 10) {
             HStack(spacing: 12) {
                 ChatActivityMark(status: payload.status)
                 ChatActivityHeadline(payload: payload)
@@ -131,9 +132,6 @@ struct ChatActivityLockScreenView: View {
             .accessibilityElement(children: .combine)
             if let approval = payload.answerable { ChatActivityButtons(host: payload.host, approval: approval) }
         }
-        // The margin Apple uses for Live Activities, which lines up with notifications.
-        .padding(14)
-        // The tile cannot grow past 160 points.
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
     }
 }

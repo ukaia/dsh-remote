@@ -13,7 +13,8 @@ struct ChatActivityWidget: Widget {
         ActivityConfiguration(for: ChatActivityAttributes.self) { context in
             Group {
                 if let payload = ChatActivityPayload.open(context.state, attributes: context.attributes) {
-                    ChatActivityLockScreenView(payload: payload)
+                    // The margin Apple uses for Live Activities, which lines up with notifications.
+                    ChatActivityTile(payload: payload).padding(14)
                 } else {
                     Label("Open DSH Remote to see this chat.", systemImage: "circle.dotted")
                         .font(.subheadline)
@@ -25,24 +26,9 @@ struct ChatActivityWidget: Widget {
         } dynamicIsland: { context in
             let payload = ChatActivityPayload.open(context.state, attributes: context.attributes)
             return DynamicIsland {
-                DynamicIslandExpandedRegion(.leading) {
-                    if let payload { ChatActivityMark(status: payload.status) }
-                }
-                DynamicIslandExpandedRegion(.trailing) {
-                    if let payload {
-                        ChatActivityTime(payload: payload)
-                            .font(.title3.weight(.medium))
-                            .lineLimit(1).minimumScaleFactor(0.7)
-                            .frame(maxWidth: 72, minHeight: 44, alignment: .trailing)
-                    }
-                }
                 DynamicIslandExpandedRegion(.bottom) {
                     if let payload {
-                        VStack(spacing: 10) {
-                            ChatActivityHeadline(payload: payload, showsTime: false).accessibilityElement(children: .combine)
-                            if let approval = payload.answerable { ChatActivityButtons(host: payload.host, approval: approval) }
-                        }
-                        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+                        ChatActivityTile(payload: payload)
                     } else {
                         Text("Open DSH Remote to see this chat.").font(.caption)
                     }

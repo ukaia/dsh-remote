@@ -19,7 +19,7 @@ private extension ChatActivityPayload {
                 ChatActivityPayload.preview(.working), .preview(.waiting, tool: "bash"), .preview(.waiting, tool: "bash", answer: .sending),
                 .preview(.waiting, tool: "bash", answer: .failed), .preview(.waiting), .preview(.finished), .preview(.failed),
             ].enumerated()), id: \.offset) { _, payload in
-                ChatActivityLockScreenView(payload: payload).background(Theme.base, in: .rect(cornerRadius: 24))
+                ChatActivityTile(payload: payload).padding(14).background(Theme.base, in: .rect(cornerRadius: 24))
             }
         }
         .padding()

@@ -155,6 +155,6 @@ open request. `r` is the same id as in the approval alert and in the request DSH
 so Allow and Deny on the activity answer exactly that request. When it is answered and
 another is open, the host sends `waiting` again for the next one. `d` is how long the turn
 took on the host's clock, sent once it is over if the host saw it start. The command itself
-is never in the activity. Apps before 1.3.1 ignore these fields.
+is never in the activity. Older apps ignore these fields.
 
 Tapping an activity opens `dshremote://chat?host=<host id>&chat=<chat id>`.
