@@ -137,7 +137,7 @@ final class MacSession: Identifiable {
     @ObservationIgnored var drafts: [String: UnsentMessage] = [:]
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var arranging = false
-    @ObservationIgnored private var listReceived = false
+    @ObservationIgnored private(set) var listReceived = false
     @ObservationIgnored private var permissionAttempt = 0
     @ObservationIgnored private let onChange: (SavedMac) -> Void
     /// Run each time the connection comes up.

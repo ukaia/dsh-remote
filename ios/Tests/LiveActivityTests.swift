@@ -1,3 +1,4 @@
+import ActivityKit
 import CryptoKit
 import Foundation
 import Testing
@@ -70,5 +71,22 @@ import Testing
         #expect(!ChatActivityCompletion.isFinal(completedTurn: 4, startedAtTurn: 4, failed: false))
         #expect(ChatActivityCompletion.isFinal(completedTurn: 5, startedAtTurn: 4, failed: false))
         #expect(ChatActivityCompletion.isFinal(completedTurn: 4, startedAtTurn: 4, failed: true))
+    }
+}
+
+@Suite("Live Activity lifecycle") struct LiveActivityLifecycleTests {
+    @Test(arguments: [(ActivityState.active, true), (.stale, true), (.ended, false), (.dismissed, false)])
+    func aFinishedTileIsNotReused(state: ActivityState, accepts: Bool) {
+        #expect(ChatActivityLifecycle.acceptsUpdates(state, isEnding: false) == accepts)
+    }
+
+    @Test func aTileBeingEndedIsNotReused() {
+        #expect(!ChatActivityLifecycle.acceptsUpdates(.active, isEnding: true))
+    }
+
+    @Test func onlyAMissingChatInAReceivedListIsAnOrphan() {
+        #expect(ChatActivityLifecycle.isOrphan(chatExists: false, listReceived: true))
+        #expect(!ChatActivityLifecycle.isOrphan(chatExists: false, listReceived: false))
+        #expect(!ChatActivityLifecycle.isOrphan(chatExists: true, listReceived: true))
     }
 }

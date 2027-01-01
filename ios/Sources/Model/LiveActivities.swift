@@ -22,12 +22,26 @@ enum ChatActivityCompletion {
     }
 }
 
+enum ChatActivityLifecycle {
+    /// A finished tile stays on the Lock Screen for a while but ignores updates, so the next turn needs its own.
+    static func acceptsUpdates(_ state: ActivityState, isEnding: Bool) -> Bool {
+        !isEnding && (state == .active || state == .stale)
+    }
+
+    /// Before the chats arrive, a missing one only means it isn't known yet.
+    static func isOrphan(chatExists: Bool, listReceived: Bool) -> Bool {
+        listReceived && !chatExists
+    }
+}
+
 /// Starts activities for new foreground turns and keeps activities that survived an app launch in sync.
 @MainActor
 final class LiveActivities {
     static let shared = LiveActivities()
 
     private struct Observation {
+        /// Pairing again makes a new session for the same computer, which the old observers would never reach.
+        var session: ObjectIdentifier
         var token: Task<Void, Never>
         var state: Task<Void, Never>
     }
@@ -37,6 +51,8 @@ final class LiveActivities {
     private var operations: [String: Task<Void, Never>] = [:]
     private var registeredTokens: [String: String] = [:]
     private var turns: [String: Int] = [:]
+    /// Activities whose end was asked for but which ActivityKit may still report as active.
+    private var ending: Set<String> = []
 
     func setActive(_ active: Bool, sessions: [MacSession]) {
         isActive = active
@@ -48,16 +64,20 @@ final class LiveActivities {
 
     /// Reconnects observers and tokens without recreating an activity a person dismissed.
     func reconcile(_ session: MacSession) {
-        for activity in Activity<ChatActivityAttributes>.activities where activity.attributes.host == session.id {
+        for activity in Activity<ChatActivityAttributes>.activities where activity.attributes.host == session.id && acceptsUpdates(activity) {
+            let chat = session.chats[activity.attributes.chat]
+            if ChatActivityLifecycle.isOrphan(chatExists: chat != nil, listReceived: session.listReceived) {
+                remove(chat: activity.attributes.chat, in: session)
+                continue
+            }
             observe(activity, in: session)
-            guard let chat = session.chats[activity.attributes.chat] else { continue }
-            update(chat, in: session)
+            if let chat { update(chat, in: session) }
         }
     }
 
     func update(_ chat: ChatSummary, in session: MacSession, begin: Bool = false) {
         let existing = Activity<ChatActivityAttributes>.activities.first {
-            $0.attributes.host == session.id && $0.attributes.chat == chat.id
+            $0.attributes.host == session.id && $0.attributes.chat == chat.id && acceptsUpdates($0)
         }
         if let existing, turns[existing.id] == nil {
             turns[existing.id] = chat.isRunning ? chat.completedTurn : max(0, chat.completedTurn - 1)
@@ -77,6 +97,10 @@ final class LiveActivities {
         }
     }
 
+    private func acceptsUpdates(_ activity: Activity<ChatActivityAttributes>) -> Bool {
+        ChatActivityLifecycle.acceptsUpdates(activity.activityState, isEnding: ending.contains(activity.id))
+    }
+
     func requestsChanged(in session: MacSession) {
         for activity in Activity<ChatActivityAttributes>.activities where activity.attributes.host == session.id {
             guard let chat = session.chats[activity.attributes.chat] else { continue }
@@ -92,6 +116,7 @@ final class LiveActivities {
 
     func remove(chat: String, in session: MacSession) {
         for activity in Activity<ChatActivityAttributes>.activities where activity.attributes.host == session.id && activity.attributes.chat == chat {
+            ending.insert(activity.id)
             enqueue(activity) {
                 await activity.end(nil, dismissalPolicy: .immediate)
                 await self.unregister(activity, in: session)
@@ -112,6 +137,11 @@ final class LiveActivities {
             )
             turns[activity.id] = chat.completedTurn
             observe(activity, in: session)
+            // The tile of the turn before would stay beside this one.
+            for old in Activity<ChatActivityAttributes>.activities
+                where old.attributes.host == session.id && old.attributes.chat == chat.id && old.id != activity.id {
+                enqueue(old) { await old.end(nil, dismissalPolicy: .immediate) }
+            }
         } catch {
             // ActivityKit denies unsupported devices and a person's Live Activity setting here.
         }
@@ -120,6 +150,7 @@ final class LiveActivities {
     private func synchronize(_ activity: Activity<ChatActivityAttributes>, with chat: ChatSummary, in session: MacSession) {
         observe(activity, in: session)
         guard let old = ChatActivityPayload.open(activity.content.state, attributes: activity.attributes) else {
+            ending.insert(activity.id)
             enqueue(activity) { await activity.end(nil, dismissalPolicy: .immediate) }
             return
         }
@@ -139,6 +170,7 @@ final class LiveActivities {
               ChatActivityCompletion.isFinal(completedTurn: chat.completedTurn, startedAtTurn: startedAtTurn, failed: chat.hasFailed) else { return }
         guard let old = ChatActivityPayload.open(activity.content.state, attributes: activity.attributes),
               let key = PushKeys.key(for: session.id) else {
+            ending.insert(activity.id)
             enqueue(activity) { await activity.end(nil, dismissalPolicy: .immediate) }
             return
         }
@@ -147,6 +179,7 @@ final class LiveActivities {
             startedAt: old.startedAt, chat: chat.id, host: session.id
         )
         guard let state = next.sealed(with: key) else { return }
+        ending.insert(activity.id)
         enqueue(activity) {
             await activity.end(
                 ActivityContent(state: state, staleDate: nil, relevanceScore: self.relevance(of: next.status)),
@@ -169,7 +202,13 @@ final class LiveActivities {
     }
 
     private func observe(_ activity: Activity<ChatActivityAttributes>, in session: MacSession) {
-        guard observations[activity.id] == nil else { return }
+        if let known = observations[activity.id] {
+            guard known.session != ObjectIdentifier(session) else { return }
+            known.token.cancel()
+            known.state.cancel()
+            // The new pairing has not been told where to send this activity's updates.
+            registeredTokens[activity.id] = nil
+        }
         let token = Task { [weak self, weak session] in
             for await value in activity.pushTokenUpdates {
                 guard let self, let session else { return }
@@ -184,11 +223,12 @@ final class LiveActivities {
                 observations[activity.id] = nil
                 registeredTokens[activity.id] = nil
                 turns[activity.id] = nil
+                ending.remove(activity.id)
                 if let session { self.enqueue(activity) { await self.unregister(activity, in: session) } }
                 operations[activity.id] = nil
             }
         }
-        observations[activity.id] = Observation(token: token, state: state)
+        observations[activity.id] = Observation(session: ObjectIdentifier(session), token: token, state: state)
     }
 
     private func register(_ activity: Activity<ChatActivityAttributes>, token: Data, in session: MacSession) async {
