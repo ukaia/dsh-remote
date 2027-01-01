@@ -60,8 +60,10 @@ struct SideRailWidth: ViewModifier {
     @Binding var width: CGFloat
 
     func body(content: Content) -> some View {
+        // Only the closed Duo cover has a strip this wide. The height is not checked:
+        // the keyboard makes the page shorter than it is wide, and the strip stays.
         content.onGeometryChange(for: CGFloat.self) { page in
-            page.size.height > page.size.width && page.safeAreaInsets.trailing > 50 ? page.safeAreaInsets.trailing : 0
+            page.safeAreaInsets.trailing > 50 && page.size.width <= 500 ? page.safeAreaInsets.trailing : 0
         } action: { width = $0 }
     }
 }
