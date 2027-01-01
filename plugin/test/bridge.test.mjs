@@ -45,7 +45,8 @@ function windowsAcl(target) {
   const escaped = target.replaceAll("'", "''")
   const powershell = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
   const script = [
-    `$acl = Get-Acl -LiteralPath '${escaped}'`,
+    `$target = '${escaped}'`,
+    'if ([IO.Directory]::Exists($target)) { $acl = [IO.Directory]::GetAccessControl($target) } else { $acl = [IO.File]::GetAccessControl($target) }',
     '$current = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value',
     '$sids = @($acl.Access | ForEach-Object { try { $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value } catch { $_.IdentityReference.Value } })',
     'ConvertTo-Json -Compress @{ current = $current; sids = $sids }',
@@ -70,6 +71,8 @@ test('Windows state files are restricted to the current user by an NTFS ACL', { 
   const aclDirectory = join(directory, 'acl-state')
   const aclStore = new BridgeStore(aclDirectory)
   aclStore.add({ id: 'acl-device', publicKey: 'acl-test-key', name: 'ACL test', model: 'Node', pairedAt: 1, lastSeenAt: 1 })
+  aclStore.touch('acl-device', { name: 'ACL test replaced' })
+  assert.equal(new BridgeStore(aclDirectory).get('acl-device').name, 'ACL test replaced')
   for (const target of [aclDirectory, join(aclDirectory, 'identity.json'), join(aclDirectory, 'devices.json')]) {
     const { current, sids } = windowsAcl(target)
     assert.ok(sids.length > 0, `${target} has no ACL entries`)

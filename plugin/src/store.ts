@@ -1,7 +1,7 @@
 /** Durable bridge identity and paired devices, readable only by the current user. */
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { createTlsIdentity, fingerprint, type TlsIdentity } from './x509.ts'
@@ -106,7 +106,8 @@ export class BridgeStore {
     const temporary = `${target}.${process.pid}.tmp`
     // NTFS ignores POSIX modes; new files inherit the folder ACL set in the constructor.
     writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 })
-    renameSync(temporary, target)
+    if (process.platform === 'win32' && existsSync(target)) replaceWindowsFile(temporary, target)
+    else renameSync(temporary, target)
   }
 }
 
@@ -130,5 +131,20 @@ function restrictWindowsAcl(directory: string): void {
     }
   } catch (error) {
     throw new Error(`remote-bridge: cannot restrict access to ${directory}`, { cause: error })
+  }
+}
+
+/** Windows can refuse rename over an existing file; Replace keeps the update atomic. */
+function replaceWindowsFile(source: string, target: string): void {
+  const backup = `${target}.${process.pid}.bak`
+  const powershell = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+  rmSync(backup, { force: true })
+  try {
+    execFileSync(powershell, ['-NoProfile', '-NonInteractive', '-Command', '[IO.File]::Replace($env:DSH_REMOTE_SOURCE, $env:DSH_REMOTE_TARGET, $env:DSH_REMOTE_BACKUP)'], {
+      env: { ...process.env, DSH_REMOTE_SOURCE: source, DSH_REMOTE_TARGET: target, DSH_REMOTE_BACKUP: backup },
+      stdio: 'ignore', windowsHide: true,
+    })
+  } finally {
+    rmSync(backup, { force: true })
   }
 }
