@@ -693,3 +693,17 @@ final class MacSession: Identifiable {
         }
     }
 }
+
+#if DEBUG
+extension MacSession {
+    /// For previews: the same frames DSH sends, without a connection. Anything that asks the computer still fails.
+    func loadPreview(workspace: JSON, list: JSON, statuses: JSON, events: [JSON], status: Status) async {
+        receive(workspace: workspace)
+        receive(list: list)
+        receive(status: statuses)
+        for event in events { receive(event: event) }
+        self.status = status
+        while !hasLoadedChats { await Task.yield() }
+    }
+}
+#endif

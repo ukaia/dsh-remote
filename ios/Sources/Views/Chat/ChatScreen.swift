@@ -70,6 +70,13 @@ struct ChatScreen: View {
     }
 }
 
+#if DEBUG
+extension ChatScreen {
+    /// For previews, with a transcript that is already there.
+    init(previewing chat: ChatModel) { _chat = State(initialValue: chat) }
+}
+#endif
+
 /// The title of a chat outside any project. It leads nowhere, so it is not a button.
 private struct ChatTitle: View {
     let title: String

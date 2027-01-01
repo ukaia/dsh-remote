@@ -335,3 +335,13 @@ final class ChatModel: Identifiable {
         return data
     }
 }
+
+#if DEBUG
+extension ChatModel {
+    /// For previews: one `session/follow` frame, without a connection.
+    func loadPreview(_ frame: JSON) async {
+        _ = await builder.ingest(frame)
+        await publish()
+    }
+}
+#endif
