@@ -77,7 +77,11 @@ struct ChatActivityExpandedView: View {
                 Text(payload.title).font(.headline).lineLimit(1)
                 Spacer(minLength: 0)
                 if payload.status.isLive {
-                    Text(payload.startDate, style: .timer).monospacedDigit()
+                    // A timer asks for all the width it can get, which would cut the title short.
+                    Text(payload.startDate, style: .timer)
+                        .monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                        .multilineTextAlignment(.trailing)
+                        .frame(maxWidth: 64, alignment: .trailing)
                 }
             }
             Text(payload.status.label).font(.subheadline).foregroundStyle(Theme.secondaryLabel)
@@ -93,8 +97,11 @@ struct ChatActivityCompactTrailingView: View {
     var body: some View {
         if payload.status.isLive {
             Text(payload.startDate, style: .timer)
+                .font(.caption)
                 .monospacedDigit()
-                .lineLimit(1)
+                // The closed iPhone Duo stands the island on its side, about 37 points wide.
+                .lineLimit(1).minimumScaleFactor(0.5)
+                .multilineTextAlignment(.center)
                 .frame(maxWidth: 64)
         } else {
             ChatActivitySymbol(status: payload.status)
