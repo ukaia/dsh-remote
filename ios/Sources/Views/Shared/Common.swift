@@ -128,16 +128,12 @@ struct StateRing: View {
     enum State { case waiting, working, blocked, done, failed }
     let state: State
     @ScaledMetric(relativeTo: .body) private var size = 16
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Group {
             switch state {
             case .waiting: Circle().strokeBorder(.tertiary, lineWidth: 1.75)
-            case .working:
-                if reduceMotion { arc } else {
-                    arc.phaseAnimator([0.0, 360.0]) { ring, angle in ring.rotationEffect(.degrees(angle)) } animation: { $0 == 0 ? nil : .linear(duration: 1.1) }
-                }
+            case .working: ProgressView().controlSize(.small).tint(Theme.secondaryLabel)
             case .blocked: symbol("minus.circle").foregroundStyle(.secondary)
             case .done: symbol("checkmark.circle").foregroundStyle(.secondary)
             case .failed: symbol("exclamationmark.circle").foregroundStyle(Theme.danger)
@@ -146,7 +142,6 @@ struct StateRing: View {
         .frame(width: size, height: size)
     }
 
-    private var arc: some View { Circle().inset(by: 1).trim(from: 0, to: 0.78).stroke(Theme.secondaryLabel, style: .init(lineWidth: 1.75, lineCap: .round)) }
     private func symbol(_ name: String) -> some View { Image(systemName: name).resizable().scaledToFit() }
 }
 

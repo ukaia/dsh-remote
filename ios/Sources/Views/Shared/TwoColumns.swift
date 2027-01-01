@@ -12,7 +12,7 @@ extension EnvironmentValues {
 struct TwoColumns<Selection: Hashable, Sidebar: View, Detail: View>: View {
     @Binding var selection: Selection?
     /// A third column is open. The list steps aside for it where three do not fit.
-    let needsRoom: Bool
+    @Binding var needsRoom: Bool
     @ViewBuilder let sidebar: Sidebar
     @ViewBuilder let detail: Detail
     @State private var visibility = NavigationSplitViewVisibility.all
@@ -49,6 +49,11 @@ struct TwoColumns<Selection: Hashable, Sidebar: View, Detail: View>: View {
                     steppedAside = false
                     if !coversPage { withAnimation { visibility = .all } }
                 }
+            }
+            // A native sidebar toggle can bring the list back without changing our state.
+            // Do not squeeze the page between the list and an inspector that no longer fits.
+            .onChange(of: visibility) {
+                if needsRoom, !fitsThree, visibility != .detailOnly { needsRoom = false }
             }
     }
 

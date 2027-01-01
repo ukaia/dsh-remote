@@ -33,7 +33,7 @@ struct MacView: View {
     @Environment(\.horizontalSizeClass) private var width
 
     var body: some View {
-        TwoColumns(selection: $router.place, needsRoom: router.isShowingActivity) {
+        TwoColumns(selection: $router.place, needsRoom: $router.isShowingActivity) {
             Sidebar(selection: $router.place)
         } detail: {
             Group {
