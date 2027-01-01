@@ -353,6 +353,8 @@ private struct ChatToolbar: ToolbarContent {
     @State private var title = ""
 
     var body: some ToolbarContent {
+        GlobalToolbarControls()
+        ToolbarSpacer(.fixed, placement: .topBarTrailing)
         ToolbarItemGroup(placement: .topBarTrailing) {
             if chat.chatID != nil {
                 Button { sheet = .usage } label: { Label { Text("Usage") } icon: { ToolbarImage.usage(chat.summary?.contextUse) } }
@@ -378,6 +380,7 @@ private struct ChatToolbar: ToolbarContent {
                 Button("Rename") { if let id = chat.chatID { runner.run { try await session.rename(id, to: title) } } }.disabled(title.isEmpty)
             }
         }
+        SectionToolbar(isShown: chat.chatID == nil)
     }
 
     @ViewBuilder private func actions(_ id: String) -> some View {

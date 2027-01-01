@@ -44,7 +44,7 @@ struct MacView: View {
                 case nil: Color.clear.emptyCanvas()
                 }
             }
-            .sideRail { if showsSections { SectionBar() } }
+            .toolbar { SectionToolbar(isShown: router.place == .schedules) }
         }
         // Over the chat the panel is a sheet, which should not follow to the next chat.
         .onChange(of: router.place) { if width == .compact { router.isShowingActivity = false } }
@@ -64,11 +64,4 @@ struct MacView: View {
         .environment(router)
     }
 
-    private var showsSections: Bool {
-        switch router.place {
-        case .schedules: true
-        case .chat(.new): router.startedChatID == nil
-        default: false
-        }
-    }
 }
