@@ -44,10 +44,10 @@ The pictures show made-up projects.
 
 ### 1. The plug-in, on your Mac or Windows PC
 
-Download `dsh-remote-bridge-1.4.0.tgz` from the latest release, then:
+Download `dsh-remote-bridge-1.5.0.tgz` from the latest release, then:
 
 ```sh
-dsh plugin --profile desktop add ./dsh-remote-bridge-1.4.0.tgz
+dsh plugin --profile desktop add ./dsh-remote-bridge-1.5.0.tgz
 ```
 
 DSH picks it up while running. If **Settings > iPhone Remote** does not appear,
