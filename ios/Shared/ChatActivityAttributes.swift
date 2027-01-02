@@ -9,6 +9,7 @@ struct ChatActivityAttributes: ActivityAttributes {
     }
 
     var host: String
+    /// The chat the activity started with. It can move on to another one, which only the payload names.
     var chat: String
     /// Made for this activity alone. The attributes stay on the device, while the Keychain could not
     /// be read from a Live Activity on a real phone. Activities of older versions have none.
@@ -41,9 +42,11 @@ struct ChatActivityPayload: Codable, Hashable, Sendable {
     var answer: ChatActivityAnswer?
     /// How long a finished turn took.
     var seconds: Int?
+    /// The color of the chat's project, as an index into `ProjectLook.tints`. Nil outside projects.
+    var tint: Int?
 
     enum CodingKeys: String, CodingKey {
-        case title = "t", status = "s", startedAt = "b", chat = "c", host = "h", approval = "r", tool = "n", answer = "a", seconds = "d"
+        case title = "t", status = "s", startedAt = "b", chat = "c", host = "h", approval = "r", tool = "n", answer = "a", seconds = "d", tint = "p"
     }
 
     /// Once answered, or when the answer could not be sent, the buttons are gone.
@@ -52,7 +55,7 @@ struct ChatActivityPayload: Codable, Hashable, Sendable {
     var startDate: Date { Date(timeIntervalSince1970: TimeInterval(startedAt)) }
 
     init(title: String, status: ChatActivityStatus, startedAt: Int, chat: String, host: String,
-         approval: String? = nil, tool: String? = nil, answer: ChatActivityAnswer? = nil, seconds: Int? = nil) {
+         approval: String? = nil, tool: String? = nil, answer: ChatActivityAnswer? = nil, seconds: Int? = nil, tint: Int? = nil) {
         self.title = String(title.prefix(120))
         self.status = status
         self.startedAt = startedAt
@@ -62,6 +65,7 @@ struct ChatActivityPayload: Codable, Hashable, Sendable {
         self.tool = tool
         self.answer = answer
         self.seconds = seconds
+        self.tint = tint
     }
 
     /// The tile after one of its buttons was used: sending, failed, or nil once the computer took the answer.
@@ -85,17 +89,20 @@ struct ChatActivityPayload: Codable, Hashable, Sendable {
         return ChatActivityAttributes.ContentState(sealed: combined.base64EncodedString())
     }
 
-    static func open(_ state: ChatActivityAttributes.ContentState, host: String, chat: String, key: Data) -> ChatActivityPayload? {
+    var deepLink: URL? { ChatActivityLink(host: host, chat: chat)?.url }
+
+    /// The key belongs to one activity, so whatever it opens was made for that one.
+    static func open(_ state: ChatActivityAttributes.ContentState, host: String, key: Data) -> ChatActivityPayload? {
         guard let data = Data(base64Encoded: state.sealed), let box = try? AES.GCM.SealedBox(combined: data),
               let plain = try? AES.GCM.open(box, using: SymmetricKey(data: key)),
               let payload = try? JSONDecoder().decode(ChatActivityPayload.self, from: plain),
-              payload.host == host, payload.chat == chat else { return nil }
+              payload.host == host else { return nil }
         return payload
     }
 
     static func open(_ state: ChatActivityAttributes.ContentState, attributes: ChatActivityAttributes) -> ChatActivityPayload? {
         guard let key = attributes.key else { return nil }
-        return open(state, host: attributes.host, chat: attributes.chat, key: key)
+        return open(state, host: attributes.host, key: key)
     }
 }
 

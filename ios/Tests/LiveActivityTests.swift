@@ -1,4 +1,4 @@
-import ActivityKit
+@preconcurrency import ActivityKit
 import CryptoKit
 import Foundation
 import Testing
@@ -11,14 +11,13 @@ import Testing
     @Test func roundTripsEncryptedContent() throws {
         let state = try #require(payload.sealed(with: key))
         #expect(!state.sealed.contains("Release checklist"))
-        #expect(ChatActivityPayload.open(state, host: payload.host, chat: payload.chat, key: key) == payload)
+        #expect(ChatActivityPayload.open(state, host: payload.host, key: key) == payload)
     }
 
-    @Test func refusesAnotherActivityOrKey() throws {
+    @Test func refusesAnotherComputerOrKey() throws {
         let state = try #require(payload.sealed(with: key))
-        #expect(ChatActivityPayload.open(state, host: payload.host, chat: "another", key: key) == nil)
-        #expect(ChatActivityPayload.open(state, host: "another", chat: payload.chat, key: key) == nil)
-        #expect(ChatActivityPayload.open(state, host: payload.host, chat: payload.chat, key: Data(repeating: 8, count: 32)) == nil)
+        #expect(ChatActivityPayload.open(state, host: "another", key: key) == nil)
+        #expect(ChatActivityPayload.open(state, host: payload.host, key: Data(repeating: 8, count: 32)) == nil)
     }
 
     /// What the Lock Screen has: the activity itself, and no Keychain item for the computer.
@@ -29,6 +28,13 @@ import Testing
         #expect(PushKeys.load(host) == nil)
         #expect(ChatActivityPayload.open(state, attributes: ChatActivityAttributes(host: host, chat: "c", key: key)) == tile)
         #expect(ChatActivityPayload.open(state, attributes: ChatActivityAttributes(host: host, chat: "c", key: nil)) == nil)
+    }
+
+    /// The chat a tile shows, and opens, is the one in its content. It can have started with another.
+    @Test func aTileThatMovedOpensItsNewChat() throws {
+        let state = try #require(payload.sealed(with: key))
+        let tile = try #require(ChatActivityPayload.open(state, attributes: ChatActivityAttributes(host: payload.host, chat: "first", key: key)))
+        #expect(tile.deepLink.flatMap(ChatActivityLink.init(url:)) == ChatActivityLink(host: payload.host, chat: payload.chat))
     }
 
     @Test func keepsContentWithinTheActivityLimit() throws {
@@ -42,7 +48,7 @@ import Testing
         // Node: AES-256-GCM, key bytes 7, nonce bytes 3, then ciphertext and tag.
         let state = ChatActivityAttributes.ContentState(sealed: "AwMDAwMDAwMDAwMDXtzXIWAKCisOLCZ+x3WMLtcel47d4f0eSPyrk4HHeomDlFEA+NmfYr25aSmvpsV/BUx8t/2gQCssZzpgsd2DQsIiyor/XA4=")
         let expected = ChatActivityPayload(title: "Title", status: .waiting, startedAt: 123, chat: "s1", host: "host")
-        #expect(ChatActivityPayload.open(state, host: "host", chat: "s1", key: key) == expected)
+        #expect(ChatActivityPayload.open(state, host: "host", key: key) == expected)
     }
 }
 
@@ -163,5 +169,149 @@ import Testing
         let finished = ChatActivityLifecycle.Tile(id: "finished", isLive: false, startedAt: 5)
         #expect(ChatActivityLifecycle.tileToKeep([unreadable]) == nil)
         #expect(ChatActivityLifecycle.tileToKeep([unreadable, finished]) == "finished")
+    }
+}
+
+@Suite("Live Activity color") struct LiveActivityColorTests {
+    private func tile(_ status: ChatActivityStatus, tint: Int?) -> ChatActivityPayload {
+        ChatActivityPayload(title: "Chat", status: status, startedAt: 1, chat: "c", host: "h", tint: tint)
+    }
+
+    @Test(arguments: [ChatActivityStatus.working, .waiting, .finished, .failed])
+    func theNarwhalHasTheProjectsColorInEveryState(status: ChatActivityStatus) {
+        for tint in ProjectLook.tints.indices { #expect(tile(status, tint: tint).color == ProjectLook.tints[tint]) }
+        #expect(tile(status, tint: nil).color == Theme.label)
+        // A newer app or plug-in may know more colors.
+        #expect(tile(status, tint: 99).color == Theme.label)
+        #expect(tile(status, tint: -1).color == Theme.label)
+    }
+
+    @Test func readsTheColorThePlugInSends() throws {
+        let sent = #"{"t":"Chat","s":"working","c":"c","h":"h","b":1,"p":3}"#
+        #expect(try JSONDecoder().decode(ChatActivityPayload.self, from: Data(sent.utf8)) == tile(.working, tint: 3))
+    }
+}
+
+private nonisolated var canShowTiles: Bool {
+    (Bundle.main.object(forInfoDictionaryKey: "PushRelayURL") as? String)?.hasPrefix("https://") == true
+        && ActivityAuthorizationInfo().areActivitiesEnabled
+}
+
+/// Real Live Activities, driven by the frames DSH sends. Like the tiles, they need a build with a relay.
+@MainActor @Suite("Live Activity follows the work", .serialized, .enabled(if: canShowTiles))
+struct LiveActivityFollowTests {
+    private let session: MacSession
+    private let host = "test-\(UUID().uuidString)"
+
+    init() async {
+        session = MacSession(mac: SavedMac(id: host, name: "Test Mac", port: 1, hosts: [], fingerprint: "", deviceID: "", key: Data())) { _ in }
+        LiveActivities.shared.setActive(true, sessions: [])
+        for activity in Activity<ChatActivityAttributes>.activities { await activity.end(nil, dismissalPolicy: .immediate) }
+        await receive(running: [])
+    }
+
+    /// Chats "one" and "two" are each in a project, "loose" is in none. Later ones are newer.
+    private func receive(running: Set<String>, finished: Set<String> = [], asking: String? = nil) async {
+        let ids = ["one", "two", "loose"]
+        await session.loadPreview(
+            workspace: ["type": "baseline", "value": ["items": .array(["one", "two"].map {
+                ["workspaceId": JSON("project-\($0)"), "title": JSON($0), "path": JSON("/\($0)"), "sessionIds": [JSON($0)]]
+            })]],
+            list: ["items": .array(ids.enumerated().map { index, id in
+                ["sessionId": JSON(id), "updatedAt": .number(Double(index + 1) * 1000), "running": .bool(running.contains(id)),
+                 "projections": ["values": ["title": JSON(id)]]]
+            })],
+            statuses: ["type": "baseline", "items": .array(ids.map {
+                ["sessionId": JSON($0), "completedTurn": JSON(finished.contains($0) ? 1 : 0), "readTurn": 0]
+            })],
+            events: asking.map { [["type": "waterfall", "event": "approval/request", "eventId": "ask", "agentId": JSON($0), "request": ["toolName": "bash"]]] } ?? [],
+            status: .online
+        )
+    }
+
+    private var tiles: [Activity<ChatActivityAttributes>] {
+        Activity<ChatActivityAttributes>.activities.filter { $0.attributes.host == host && $0.activityState == .active }
+    }
+
+    private func shown(_ tile: Activity<ChatActivityAttributes>) -> ChatActivityPayload? {
+        ChatActivityPayload.open(tile.content.state, attributes: tile.attributes)
+    }
+
+    /// ActivityKit applies changes a moment later.
+    private func eventually(_ condition: () -> Bool) async -> Bool {
+        for _ in 0..<60 {
+            if condition() { return true }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return condition()
+    }
+
+    private func openApp() {
+        LiveActivities.shared.leave()
+        LiveActivities.shared.setActive(false, sessions: [session])
+        LiveActivities.shared.setActive(true, sessions: [session])
+    }
+
+    @Test func openingTheAppShowsWorkThatStartedWithoutIt() async throws {
+        openApp()
+        await receive(running: ["one", "two"])
+        #expect(tiles.count == 1)
+        let tile = try #require(tiles.first.flatMap(shown))
+        #expect(tile.chat == "two")
+        #expect(tile.status == .working)
+        #expect(tile.tint == ProjectLook.standard(for: "project-two").tint)
+        await LiveActivities.shared.endAll(on: host)
+    }
+
+    @Test func aTileSwipedAwayComesBackTheNextTimeTheAppOpens() async throws {
+        openApp()
+        await receive(running: ["one"])
+        let first = try #require(tiles.first)
+        await first.end(nil, dismissalPolicy: .immediate)
+        #expect(await eventually { tiles.isEmpty })
+
+        // Not by itself, nor after only looking at Notification Center.
+        await receive(running: ["one"])
+        LiveActivities.shared.setActive(false, sessions: [session])
+        LiveActivities.shared.setActive(true, sessions: [session])
+        await receive(running: ["one"])
+        #expect(tiles.isEmpty)
+
+        openApp()
+        await receive(running: ["one"])
+        #expect(tiles.count == 1)
+        #expect(tiles.first.flatMap(shown)?.chat == "one")
+        await LiveActivities.shared.endAll(on: host)
+    }
+
+    @Test func aTileMovesOnWhenItsChatIsOverAndEndsWithTheLastOne() async throws {
+        openApp()
+        await receive(running: ["one", "two"])
+        let tile = try #require(tiles.first)
+        #expect(shown(tile)?.chat == "two")
+
+        await receive(running: ["one"], finished: ["two"])
+        #expect(await eventually { shown(tile)?.chat == "one" })
+        #expect(shown(tile)?.status == .working)
+        #expect(shown(tile)?.tint == ProjectLook.standard(for: "project-one").tint)
+        #expect(tiles.map(\.id) == [tile.id])
+
+        await receive(running: [], finished: ["one", "two"])
+        #expect(await eventually { tile.activityState == .ended })
+        #expect(shown(tile)?.chat == "one")
+        #expect(shown(tile)?.status == .finished)
+        await LiveActivities.shared.endAll(on: host)
+    }
+    @Test func aTileMovesFirstToTheChatThatWaitsForAnAnswer() async throws {
+        openApp()
+        await receive(running: ["one", "two", "loose"], asking: "one")
+        let tile = try #require(tiles.first)
+        #expect(shown(tile)?.chat == "loose")
+        #expect(shown(tile)?.tint == nil)
+        await receive(running: ["one", "two"], finished: ["loose"])
+        #expect(await eventually { shown(tile)?.chat == "one" })
+        #expect(shown(tile)?.status == .waiting)
+        #expect(shown(tile)?.tool == "bash")
+        await LiveActivities.shared.endAll(on: host)
     }
 }

@@ -94,8 +94,8 @@ export function activityChat(value: unknown): string | undefined {
 
 /** One phone's Live Activity registration for a chat, or undefined when anything is unusable. */
 export function activityTarget(args: Record<string, unknown>): ActivityTarget | undefined {
-  const { chat, relay, address, key, startedAt, activity } = (args ?? {}) as {
-    chat?: unknown; relay?: unknown; address?: unknown; key?: unknown; startedAt?: unknown; activity?: unknown
+  const { chat, relay, address, key, startedAt, activity, tint, tints } = (args ?? {}) as {
+    chat?: unknown; relay?: unknown; address?: unknown; key?: unknown; startedAt?: unknown; activity?: unknown; tint?: unknown; tints?: unknown
   }
   const owner = activityChat(chat)
   if (owner === undefined) return undefined
@@ -104,7 +104,27 @@ export function activityTarget(args: Record<string, unknown>): ActivityTarget | 
   if (typeof key !== 'string' || Buffer.from(key, 'base64').length !== 32) return undefined
   if (typeof startedAt !== 'number' || !Number.isSafeInteger(startedAt) || startedAt <= 0) return undefined
   if (activity !== undefined && activityChat(activity) === undefined) return undefined
-  return { chat: owner, relay, address, key, startedAt, ...(activity !== undefined && { activity: activity as string }) }
+  return {
+    chat: owner, relay, address, key, startedAt, ...(activity !== undefined && { activity: activity as string }),
+    ...(isTint(tint) && { tint }),
+    ...(typeof tints === 'object' && tints !== null && !Array.isArray(tints) && {
+      tints: Object.fromEntries(Object.entries(tints).filter((entry): entry is [string, number] => entry[0].length <= 1_024 && isTint(entry[1])).slice(0, 500)),
+    }),
+  }
+}
+
+const isTint = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 0 && value < 100
+
+/** The color of the innermost project folder that holds `folder`. */
+function tintOf(tints: Readonly<Record<string, number>>, folder: string | undefined): number | undefined {
+  if (folder === undefined) return undefined
+  let found: { length: number; tint: number } | undefined
+  for (const [path, tint] of Object.entries(tints)) {
+    const base = path.replace(/[\\/]+$/, '')
+    const isInside = folder === path || folder === base || folder.startsWith(`${base}/`) || folder.startsWith(`${base}\\`)
+    if (isInside && (found === undefined || base.length > found.length)) found = { length: base.length, tint }
+  }
+  return found?.tint
 }
 
 /** The relay address and key a phone gave, or undefined when they are not usable. */
@@ -165,6 +185,8 @@ interface ActivityRecord {
   lastTimestamp: number
   /** The host turn currently running for this chat. */
   currentTurn?: number
+  /** Unix seconds when that turn started, if the host saw it start. */
+  began?: number
   /** The last removed generation per phone, so an old queued event cannot retire a successor. */
   retired: Map<string, { readonly activity?: string; readonly seq: number; readonly turn?: number; readonly ended?: boolean }>
   retryTimer?: NodeJS.Timeout
@@ -178,6 +200,15 @@ interface ActivityRecord {
 interface ActivityDelivery {
   readonly deviceId: string
   readonly target: ActivityTarget
+  /** The first state of a tile that came from another chat. Nothing else corrects it if it is lost. */
+  readonly moved?: boolean
+}
+
+/** A main chat with a running turn. */
+export interface RunningChat {
+  readonly id: string
+  readonly title: string
+  readonly folder?: string
 }
 
 /** Automatic retries for a terminal state after transient network, 429, or 5xx failures. */
@@ -189,12 +220,20 @@ const RETRY_DELAYS_MS: readonly number[] = [200, 1_000, 3_000]
  */
 class ActivityHub {
   private readonly chats = new Map<string, ActivityRecord>()
+  /** The chats a tile can move to, newest first. */
+  running: () => Promise<RunningChat[]> = async () => []
 
   constructor(private readonly store: BridgeStore) {}
 
   /** Remember or replace one phone's token, then replay the chat's current state to it. */
   register(deviceId: string, target: ActivityTarget, post: typeof fetch = fetch, now: () => number = Date.now, titleOf?: () => Promise<string>, retryDelays: readonly number[] = RETRY_DELAYS_MS): boolean {
     const record = this.record(target.chat)
+    // The tile may have moved here from another chat, on the phone or on this computer.
+    if (target.tints !== undefined && target.activity !== undefined) {
+      for (const entry of this.store.get(deviceId)?.activity ?? []) {
+        if (entry.chat !== target.chat && entry.activity === target.activity) this.unregister(deviceId, entry.chat, { activity: entry.activity })
+      }
+    }
     const previous = this.store.get(deviceId)?.activity?.find(entry => entry.chat === target.chat)
     const retired = record.retired.get(deviceId)
     const previousActivity = previous?.activity ?? retired?.activity
@@ -228,7 +267,7 @@ class ActivityHub {
         } catch { /* keep the generic title */ }
         if (record.state?.seq === snapshot.seq && record.state.title === DEFAULT_TITLE) record.state = { ...record.state, title }
       }
-      const failed = await this.deliver(target.chat, [{ deviceId, target }], { ...snapshot, title }, timestamp, post)
+      const failed = await this.deliver(target.chat, [{ deviceId, target }], { ...snapshot, title }, timestamp, post, retryDelays)
       if (failed.length > 0) {
         this.scheduleRetry(target.chat, record, snapshot.seq, failed, post, now, retryDelays)
       } else if (!this.store.list().some(device => device.activity?.some(entry => entry.chat === target.chat))) {
@@ -266,6 +305,7 @@ class ActivityHub {
     const turnStart = meta?.turnStart ?? event.turnStart ?? false
     const previous = record.state
     if (previous !== undefined && seq < previous.seq) return Promise.resolve()
+    const turnBefore = record.currentTurn
     if (turn !== undefined) {
       const current = record.currentTurn
       if (current === undefined) {
@@ -283,6 +323,8 @@ class ActivityHub {
         }
       }
     }
+    if (turnStart) record.began = event.timestamp ?? Math.floor(now() / 1000)
+    else if (record.currentTurn !== turnBefore) record.began = undefined
     const title = event.title === DEFAULT_TITLE && previous !== undefined && previous.title !== DEFAULT_TITLE ? previous.title : event.title
     const state: ActivityState = {
       chat: event.chat, status: event.status, title, seq, ...(turn !== undefined && { turn }),
@@ -314,7 +356,7 @@ class ActivityHub {
     const base = event.timestamp ?? Math.floor(now() / 1000)
     const timestamp = this.nextTimestamp(record, base)
     return this.enqueue(record, async () => {
-      const failed = await this.deliver(event.chat, deliveries, state, timestamp, post)
+      const failed = await this.deliver(event.chat, deliveries, state, timestamp, post, retryDelays)
       if (record.state?.seq !== state.seq) return
       if (failed.length === 0) this.clearRetry(record)
       else this.scheduleRetry(event.chat, record, state.seq, failed, post, now, retryDelays)
@@ -419,7 +461,7 @@ class ActivityHub {
         return
       }
       const timestamp = this.nextTimestamp(record, Math.floor(now() / 1000))
-      const failed = await this.deliver(chat, deliveries, current, timestamp, post)
+      const failed = await this.deliver(chat, deliveries, current, timestamp, post, delays)
       if (record.state?.seq !== seq || !terminalStatus(record.state.status)) return
       if (failed.length === 0) this.clearRetry(record)
       else this.scheduleRetry(chat, record, seq, failed, post, now, delays)
@@ -438,20 +480,34 @@ class ActivityHub {
     return run
   }
 
-  private async deliver(chat: string, deliveries: readonly ActivityDelivery[], state: ActivityState, timestamp: number, post: typeof fetch): Promise<ActivityDelivery[]> {
+  private async deliver(chat: string, deliveries: readonly ActivityDelivery[], state: ActivityState, timestamp: number, post: typeof fetch, retryDelays: readonly number[]): Promise<ActivityDelivery[]> {
     const ending = terminalStatus(state.status)
     const retryable: ActivityDelivery[] = []
     await Promise.all(deliveries.map(async (delivery) => {
       const { deviceId, target } = delivery
       // The target may have been replaced or unregistered while this delivery was queued.
-      const current = this.store.get(deviceId)?.activity?.find(entry => entry.chat === chat)
-      if (current === undefined || current.address !== target.address || current.startedAt !== target.startedAt || current.activity !== target.activity) return
+      const isCurrent = (): boolean => {
+        const current = this.store.get(deviceId)?.activity?.find(entry => entry.chat === chat)
+        return current !== undefined && current.address === target.address && current.startedAt === target.startedAt && current.activity === target.activity
+      }
+      if (!isCurrent()) return
+      if (ending && target.tints !== undefined) {
+        const next = await this.nextChat(deviceId, chat)
+        if (!isCurrent()) return
+        if (next !== undefined) {
+          this.move(deviceId, target, next, timestamp, post, retryDelays)
+          return
+        }
+      }
       const info = targetMeta.get(target)
       // A target registered before the first turn event adopts that first delivered turn only.
       if (info !== undefined && info.turn === undefined && state.turn !== undefined) info.turn = state.turn
       try {
         const text = JSON.stringify({
-          t: state.title.slice(0, 120), s: state.status, b: target.startedAt, c: chat, h: this.store.identity.hostId,
+          t: state.title.slice(0, 120), s: state.status, c: chat, h: this.store.identity.hostId,
+          // A tile can appear in the middle of a turn, whose start the phone does not know.
+          b: (target.tints === undefined ? undefined : this.chats.get(chat)?.began) ?? target.startedAt,
+          ...(target.tint !== undefined && { p: target.tint }),
           ...(state.ask !== undefined && { r: state.ask.approval, n: state.ask.tool.slice(0, 80) }),
           ...(state.seconds !== undefined && { d: state.seconds }),
         })
@@ -466,14 +522,52 @@ class ActivityHub {
             address: target.address, startedAt: target.startedAt, ...(target.activity !== undefined && { activity: target.activity }),
           })
           if (removed) this.retire(chat, deviceId, target, info === undefined ? state.turn : info.turn, ending)
-        } else if (ending && (response.status === 429 || response.status >= 500)) {
+        } else if ((ending || delivery.moved === true) && (response.status === 429 || response.status >= 500)) {
           retryable.push(delivery)
         }
       } catch {
-        if (ending) retryable.push(delivery)
+        if (ending || delivery.moved === true) retryable.push(delivery)
       }
     }))
     return retryable
+  }
+
+  /** What a tile can show once its chat is over: a chat that waits for an answer, or else the newest that works. */
+  private async nextChat(deviceId: string, over: string): Promise<RunningChat | undefined> {
+    const running = await this.running().catch(() => [])
+    const shown = this.store.get(deviceId)?.activity ?? []
+    const open = running.filter(({ id }) => {
+      if (id === over || shown.some(entry => entry.chat === id)) return false
+      // DSH may still list a chat as running whose end was already sent, and that end will not come again.
+      const state = this.chats.get(id)?.state
+      return state === undefined || !terminalStatus(state.status)
+    })
+    return open.find(({ id }) => this.chats.get(id)?.state?.status === 'waiting') ?? open[0]
+  }
+
+  /** Point one phone's tile at another chat. From here on, that chat's states go to it. */
+  private move(deviceId: string, from: ActivityTarget, next: RunningChat, at: number, post: typeof fetch, retryDelays: readonly number[]): void {
+    const over = this.record(from.chat)
+    this.store.removeActivity(deviceId, from.chat, { address: from.address, startedAt: from.startedAt, ...(from.activity !== undefined && { activity: from.activity }) })
+    this.retire(from.chat, deviceId, from, targetMeta.get(from)?.turn ?? over.currentTurn, true)
+    const record = this.record(next.id)
+    const { tint: _tint, ...rest } = from
+    const tint = tintOf(from.tints ?? {}, next.folder)
+    const target: ActivityTarget = { ...rest, chat: next.id, startedAt: record.began ?? at, ...(tint !== undefined && { tint }) }
+    const state: ActivityState = { ...(record.state ?? { chat: next.id, status: 'working', seq: 0 }), title: next.title }
+    targetMeta.set(target, {
+      seq: nextSequence(), syncedSeq: state.seq,
+      ...(record.currentTurn !== undefined && { turnAtRegistration: record.currentTurn, turn: record.currentTurn }),
+    })
+    this.store.setActivity(deviceId, target)
+    // In the other chat's queue, so its own next state cannot overtake this one.
+    void this.enqueue(record, async () => {
+      for (const delay of [0, ...retryDelays]) {
+        if (delay > 0) await new Promise<void>((resolve) => { setTimeout(resolve, delay).unref() })
+        const failed = await this.deliver(next.id, [{ deviceId, target, moved: true }], state, this.nextTimestamp(record, at), post, retryDelays)
+        if (failed.length === 0) return
+      }
+    })
   }
 }
 
@@ -485,6 +579,32 @@ const hubFor = (store: BridgeStore): ActivityHub => {
     hubs.set(store, hub)
   }
   return hub
+}
+
+/** Let tiles whose chat is over move to another one. */
+export function followRunningChats(store: BridgeStore, running: () => Promise<RunningChat[]>): void {
+  hubFor(store).running = running
+}
+
+/** The main chats with a running turn, newest first. */
+export async function runningChats(gateway: HostGateway): Promise<RunningChat[]> {
+  const peer = gateway.openPeer()
+  try {
+    const list = await gateway.call('session/list', { _request: {} }, peer, AbortSignal.timeout(10_000)) as {
+      items?: { sessionId?: string; parentSessionId?: string; origin?: string; cwd?: string; running?: boolean; updatedAt?: number | string; projections?: { values?: { title?: unknown } } }[]
+    }
+    const time = (value: number | string | undefined): number => new Date(value ?? 0).getTime() || 0
+    return (list.items ?? [])
+      // The app tells helpers apart the same way.
+      .filter(item => item.running === true && item.origin !== 'subagent' && (!item.parentSessionId || !item.origin))
+      .sort((a, b) => time(b.updatedAt) - time(a.updatedAt))
+      .flatMap(({ sessionId, cwd, projections }) => {
+        const title = projections?.values?.title
+        return sessionId === undefined ? [] : [{ id: sessionId, title: typeof title === 'string' && title !== '' ? title : DEFAULT_TITLE, ...(cwd !== undefined && { folder: cwd }) }]
+      })
+  } finally {
+    void peer.dispose().catch(() => {})
+  }
 }
 
 /** Send one Live Activity state change to every phone showing this chat. */

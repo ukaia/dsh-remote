@@ -11,8 +11,9 @@ struct DSHRemoteLiveActivities: WidgetBundle {
 struct ChatActivityWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: ChatActivityAttributes.self) { context in
+            let payload = ChatActivityPayload.open(context.state, attributes: context.attributes)
             Group {
-                if let payload = ChatActivityPayload.open(context.state, attributes: context.attributes) {
+                if let payload {
                     // The margin Apple uses for Live Activities, which lines up with notifications.
                     ChatActivityTile(payload: payload).padding(14)
                 } else {
@@ -22,7 +23,7 @@ struct ChatActivityWidget: Widget {
                         .contentColors()
                 }
             }
-            .widgetURL(context.attributes.deepLink)
+            .widgetURL(payload?.deepLink ?? context.attributes.deepLink)
         } dynamicIsland: { context in
             let payload = ChatActivityPayload.open(context.state, attributes: context.attributes)
             return DynamicIsland {
@@ -34,14 +35,14 @@ struct ChatActivityWidget: Widget {
                     }
                 }
             } compactLeading: {
-                ChatActivityMinimalView(status: payload?.status ?? .working, showsSymbol: false)
+                ChatActivityMinimalView(payload: payload, showsSymbol: false)
             } compactTrailing: {
                 if let payload { ChatActivityCompactTrailingView(payload: payload) }
             } minimal: {
-                ChatActivityMinimalView(status: payload?.status ?? .working)
+                ChatActivityMinimalView(payload: payload)
             }
-            .keylineTint((payload?.status ?? .working).color)
-            .widgetURL(context.attributes.deepLink)
+            .keylineTint(payload?.color ?? Theme.label)
+            .widgetURL(payload?.deepLink ?? context.attributes.deepLink)
         }
     }
 }

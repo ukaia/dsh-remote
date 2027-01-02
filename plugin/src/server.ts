@@ -14,7 +14,7 @@ import { computerNoun } from './platform.ts'
 import { CostEstimates } from './cost.ts'
 import { dshPrices, PriceBook, type PriceSource } from './prices.ts'
 import { ProviderAccounts } from './provider-account.ts'
-import { activityChat, activityTarget, chatOf, deliver, deliverActivity, pushTarget, registerActivity, unregisterActivity, type ActivityEvent, type Alert } from './push.ts'
+import { activityChat, activityTarget, chatOf, deliver, deliverActivity, followRunningChats, pushTarget, registerActivity, runningChats, unregisterActivity, type ActivityEvent, type Alert } from './push.ts'
 import { PhoneSession, sameSecret, type AskingDevice } from './session.ts'
 import type { BridgeStore } from './store.ts'
 
@@ -92,6 +92,7 @@ export class BridgeServer {
       gateway, storage: () => gateway.sessions?.(),
       prices: new PriceBook(options.prices ?? dshPrices(), { read: () => store.prices(), write: records => store.savePrices(records) }),
     })
+    followRunningChats(store, () => runningChats(gateway))
     const { key, cert } = store.identity
     this.server = createServer({ key, cert, minVersion: 'TLSv1.3' }, (_request, response) => {
       response.writeHead(404).end()
@@ -218,6 +219,13 @@ export class BridgeServer {
     const startedAt = typeof args.startedAt === 'number' && Number.isSafeInteger(args.startedAt) && args.startedAt > 0 ? args.startedAt : undefined
     const activity = args.activity === undefined ? undefined : activityChat(args.activity)
     if ((args.startedAt !== undefined && startedAt === undefined) || (args.activity !== undefined && activity === undefined)) return { on: false }
+    // The tile may have moved to another chat without the phone knowing yet.
+    const shown = this.store.get(deviceId)?.activity?.filter(entry => activity !== undefined && entry.activity === activity) ?? []
+    const moved = shown.some(entry => entry.chat === chat) ? undefined : shown.find(entry => entry.tints !== undefined)
+    if (moved !== undefined) {
+      unregisterActivity(this.store, deviceId, moved.chat, { activity })
+      return { on: false }
+    }
     unregisterActivity(this.store, deviceId, chat, {
       ...(startedAt !== undefined && { startedAt }),
       ...(activity !== undefined && { activity }),

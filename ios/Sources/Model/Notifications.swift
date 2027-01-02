@@ -78,11 +78,14 @@ final class Notifications {
     }
 
     /// ActivityKit has one token per activity; alerts remain controlled separately by `isOn`.
-    func activityRequest(chat: String, key: Data, token: String, startedAt: Int, id: String) async -> JSON? {
+    ///
+    /// The project colors by folder let the computer move the tile to another chat when this one is over.
+    func activityRequest(for payload: ChatActivityPayload, key: Data, token: String, id: String, tints: [String: Int]) async -> JSON? {
         guard isAvailable, let address = await address(for: token) else { return nil }
         return [
-            "chat": JSON(chat), "relay": JSON(relay), "address": JSON(address),
-            "key": JSON(key.base64EncodedString()), "startedAt": JSON(startedAt), "activity": JSON(id),
+            "chat": JSON(payload.chat), "relay": JSON(relay), "address": JSON(address),
+            "key": JSON(key.base64EncodedString()), "startedAt": JSON(payload.startedAt), "activity": JSON(id),
+            "tint": payload.tint.map { JSON($0) } ?? .null, "tints": .object(tints.mapValues { JSON($0) }),
         ]
     }
 

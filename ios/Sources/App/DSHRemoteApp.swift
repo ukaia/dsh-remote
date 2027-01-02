@@ -24,6 +24,7 @@ struct DSHRemoteApp: App {
         .onChange(of: scenePhase, initial: true) { _, phase in
             LiveActivities.shared.setActive(phase == .active, sessions: app.sessions)
             if phase == .active { app.wake() }
+            if phase == .background { LiveActivities.shared.leave() }
         }
     }
 }

@@ -104,7 +104,13 @@ final class AppModel {
 
     func wake() {
         refreshBackup()
-        for session in sessions { Task { await session.wake() } }
+        for session in sessions {
+            Task {
+                await session.wake()
+                // A connection that had to be replaced is offline here. It looks once its chats are there.
+                LiveActivities.shared.lookForWork(in: session)
+            }
+        }
     }
 
     func open(_ url: URL) {

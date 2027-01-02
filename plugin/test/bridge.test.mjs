@@ -103,7 +103,7 @@ function activityWorld(items = []) {
     },
     failure: error => ({ code: error.code ?? 'x', message: error.message }),
   }
-  return { ctx: { on }, gateway, emit, waterfall, listeners }
+  return { ctx: { on }, gateway, emit, waterfall, listeners, items }
 }
 
 /** Effective DACL trustee SIDs of one NTFS path, read through .NET so it is not locale-dependent. */
@@ -1145,6 +1145,151 @@ test('bridge/activity persists one registration per phone and chat without expos
     globalThis.fetch = originalFetch
   }
   await phone.close()
+})
+
+/** A server with one phone, whose tile can move between the scripted chats. */
+async function movingTile(name, items, { post: respond = () => new Response(''), delays = [5, 5] } = {}) {
+  const world = activityWorld(items)
+  const tileStore = new BridgeStore(join(directory, name))
+  tileStore.add({ id: 'phone-a', publicKey: 'pk-a', name: 'A', model: 'iPhone', pairedAt: 1, lastSeenAt: 1 })
+  const key = Buffer.alloc(32, 12).toString('base64')
+  const sent = []
+  const post = async (_url, init) => {
+    const { state, ...body } = JSON.parse(init.body)
+    sent.push({ ...body, state: JSON.parse(unseal(state, key)) })
+    return respond(sent.length)
+  }
+  const tileServer = new BridgeServer(tileStore, world.gateway, {
+    port: 0, host: '127.0.0.1', version: 'test', log() {}, post, now: () => 1_800_000_100_000, activityRetryDelays: delays,
+  })
+  const register = args => tileServer.bridgeCall('bridge/activity', {
+    relay: 'https://relay.example', address: 'addr-x', key, startedAt: 1_800_000_000, activity: 'act-x', tints: { '/work/site': 3, '/work': 1 }, ...args,
+  }, 'phone-a')
+  const registered = () => tileStore.get('phone-a').activity ?? []
+  return { server: tileServer, register, registered, sent, world }
+}
+const chatItem = (sessionId, title, more = {}) => ({ sessionId, origin: 'agent', running: true, updatedAt: 1, cwd: '/elsewhere', projections: { values: { title } }, ...more })
+
+test('when its chat ends, a tile moves to the chat that still works instead of staying on the finished one', async () => {
+  const tile = await movingTile('tile-moves', [
+    chatItem('a', 'First'),
+    chatItem('idle', 'Idle', { running: false, updatedAt: 90 }),
+    chatItem('helper', 'Helper', { origin: 'subagent', parentSessionId: 'b', updatedAt: 80 }),
+    chatItem('older', 'Older', { updatedAt: 10 }),
+    chatItem('b', 'Second', { updatedAt: 20, cwd: '/work/site/.agents/worktrees/x' }),
+  ])
+  try {
+    await tile.server.activity({ chat: 'b', title: 'Second', status: 'working', timestamp: 1_800_000_050, turn: 1, turnStart: true })
+    tile.register({ chat: 'a', tint: 5 })
+    await tile.server.activity({ chat: 'a', title: 'First', status: 'working', timestamp: 1_800_000_101, turn: 2, turnStart: true })
+    assert.equal(tile.sent.at(-1).state.p, 5)
+    await tile.server.activity({ chat: 'a', title: 'First', status: 'finished', timestamp: 1_800_000_110, turn: 2 })
+    await settle()
+    const moved = tile.sent.at(-1)
+    assert.equal(moved.event, 'update')
+    assert.equal(moved.address, 'addr-x')
+    // Its own start, and the color of the project its folder is in.
+    assert.deepEqual(moved.state, { t: 'Second', s: 'working', b: 1_800_000_050, c: 'b', h: tile.server.store.identity.hostId, p: 3 })
+    assert.ok(moved.timestamp > tile.sent.at(-2).timestamp)
+    assert.deepEqual(tile.registered().map(entry => [entry.chat, entry.activity]), [['b', 'act-x']])
+
+    // Later states of that chat reach it, always with a newer timestamp, and its own end is the end.
+    for (const item of tile.world.items) item.running = false
+    await tile.server.activity({ chat: 'b', title: 'Second', status: 'finished', timestamp: 1_800_000_110, turn: 1, seconds: 60 })
+    assert.equal(tile.sent.at(-1).event, 'end')
+    assert.equal(tile.sent.at(-1).state.c, 'b')
+    assert.ok(tile.sent.at(-1).timestamp > moved.timestamp)
+    assert.deepEqual(tile.registered(), [])
+  } finally { await tile.server.close() }
+})
+
+test('a tile moves first to the chat that waits for an answer, with that request', async () => {
+  const tile = await movingTile('tile-waiting', [chatItem('a', 'First'), chatItem('new', 'New', { updatedAt: 50 }), chatItem('b', 'Second')])
+  try {
+    await tile.server.activity({ chat: 'b', title: 'Second', status: 'waiting', turn: 1, ask: { approval: 'request-1', tool: 'bash' } })
+    tile.register({ chat: 'a' })
+    await tile.server.activity({ chat: 'a', title: 'First', status: 'failed', turn: 2 })
+    await settle()
+    const { state } = tile.sent.at(-1)
+    assert.deepEqual([state.c, state.s, state.r, state.n, 'p' in state], ['b', 'waiting', 'request-1', 'bash', false])
+  } finally { await tile.server.close() }
+})
+
+test('a tile ends with its chat when nothing else works, when the app cannot move it, or when the chats cannot be read', async () => {
+  const cases = [
+    ['alone', [chatItem('a', 'First'), chatItem('b', 'Second', { running: false })], {}],
+    ['older-app', [chatItem('a', 'First'), chatItem('b', 'Second')], { tints: undefined }],
+    ['no-list', undefined, {}],
+  ]
+  for (const [name, items, args] of cases) {
+    const tile = await movingTile(`tile-${name}`, items)
+    try {
+      tile.register({ chat: 'a', ...args })
+      await tile.server.activity({ chat: 'a', title: 'First', status: 'finished', turn: 1 })
+      await settle()
+      assert.deepEqual(tile.sent.map(entry => [entry.event, entry.state.c]), [['end', 'a']], name)
+      assert.deepEqual(tile.registered(), [], name)
+    } finally { await tile.server.close() }
+  }
+})
+
+test('a move is tried again after a failure, and is not made to a chat that already ended', async () => {
+  const retried = await movingTile('tile-retry', [chatItem('a', 'First'), chatItem('b', 'Second')], { post: count => new Response('', { status: count < 3 ? 500 : 200 }) })
+  try {
+    retried.register({ chat: 'a' })
+    await retried.server.activity({ chat: 'a', title: 'First', status: 'finished', turn: 1 })
+    await waitFor(() => retried.sent.length === 3)
+    assert.ok(retried.sent.every(entry => entry.event === 'update' && entry.state.c === 'b'))
+    assert.deepEqual(retried.registered().map(entry => entry.chat), ['b'])
+  } finally { await retried.server.close() }
+
+  // DSH can list a chat as running for a moment after its turn ended. Its end would never come again.
+  const ended = await movingTile('tile-ended', [chatItem('a', 'First'), chatItem('b', 'Second')])
+  try {
+    await ended.server.activity({ chat: 'b', title: 'Second', status: 'finished', turn: 1 })
+    ended.register({ chat: 'a' })
+    await ended.server.activity({ chat: 'a', title: 'First', status: 'finished', turn: 2 })
+    await settle()
+    assert.deepEqual(ended.sent.map(entry => [entry.event, entry.state.c]), [['end', 'a']])
+  } finally { await ended.server.close() }
+})
+
+test('a chat that ends while a tile is moving to it still ends the tile', async () => {
+  const gate = deferred()
+  const tile = await movingTile('tile-race', [chatItem('a', 'First'), chatItem('b', 'Second')], { post: count => count === 1 ? gate.promise.then(() => new Response('')) : new Response('') })
+  try {
+    await tile.server.activity({ chat: 'b', title: 'Second', status: 'working', turn: 1, turnStart: true })
+    tile.register({ chat: 'a' })
+    const moving = tile.server.activity({ chat: 'a', title: 'First', status: 'finished', turn: 2 })
+    await waitFor(() => tile.sent.length === 1)
+    for (const item of tile.world.items) item.running = false
+    const ending = tile.server.activity({ chat: 'b', title: 'Second', status: 'finished', turn: 1 })
+    gate.resolve()
+    await moving
+    await ending
+    assert.deepEqual(tile.sent.map(entry => [entry.event, entry.state.c]), [['update', 'b'], ['end', 'b']])
+  } finally { await tile.server.close() }
+})
+
+test('the phone can register or remove a tile that moved, whichever chat it thinks it shows', async () => {
+  const tile = await movingTile('tile-phone', [chatItem('a', 'First'), chatItem('b', 'Second')])
+  try {
+    tile.register({ chat: 'a' })
+    await tile.server.activity({ chat: 'a', title: 'First', status: 'finished', turn: 1 })
+    await settle()
+    assert.deepEqual(tile.registered().map(entry => entry.chat), ['b'])
+    tile.register({ chat: 'c' })
+    assert.deepEqual(tile.registered().map(entry => entry.chat), ['c'])
+    tile.server.bridgeCall('bridge/activity', { chat: 'a', activity: 'act-x' }, 'phone-a')
+    assert.deepEqual(tile.registered(), [])
+  } finally { await tile.server.close() }
+})
+
+test('project colors are kept only when usable', () => {
+  const good = { chat: 'chat-1', relay: 'https://relay.example', address: '1.a', key: Buffer.alloc(32, 9).toString('base64'), startedAt: 1_700_000_000 }
+  assert.deepEqual(activityTarget({ ...good, tint: 2, tints: { '/a': 0 } }), { ...good, tint: 2, tints: { '/a': 0 } })
+  assert.deepEqual(activityTarget({ ...good, tint: -1, tints: { '/a': 1.5, '/b': '2', ['c'.repeat(1_025)]: 1, '/d': 4 } }), { ...good, tints: { '/d': 4 } })
+  for (const tints of [null, [], 'x', 7]) assert.deepEqual(activityTarget({ ...good, tints }), good)
 })
 
 test('activity middleware passes sync and async answers through and resumes working only for an active turn', async () => {

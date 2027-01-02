@@ -82,7 +82,7 @@ streams, and adds:
 | `bridge/setPrice {provider,model,price}` | Set a model's `{input, output, cacheRead?, cacheWrite?}` in US dollars per million tokens; `null` goes back to DSH's price |
 | `bridge/approve {id}`, `bridge/deny {id}` | Answer a device that is waiting to be let in |
 | `bridge/push {relay,address,key,events,muted}` | Where this phone's alerts go, and project folders to keep quiet; `{}` turns them off |
-| `bridge/activity {chat,relay,address,key,startedAt,activity}` | Register or replace one chat's Live Activity token and ActivityKit generation id; `{chat,startedAt,activity}` unregisters only that generation |
+| `bridge/activity {chat,relay,address,key,startedAt,activity,tint?,tints?}` | Register or replace one chat's Live Activity token and ActivityKit generation id; `{chat,startedAt?,activity}` unregisters only that generation |
 | `bridge/instructions {path}`, `bridge/saveInstructions {path,text}` | A project folder's `AGENTS.md` (or `CLAUDE.md`) |
 
 ## Estimated cost
@@ -130,7 +130,8 @@ included. Failed replies and scheduled tasks keep their status messages.
 
 While the app is in the foreground, starting a turn also starts a Live Activity for
 that chat when the person and build allow it, and ends any other, so there is one tile
-at a time. The app registers the activity's own
+at a time. Opening the app also starts one when a chat already works and there is no tile,
+which brings back one that was swiped away. The app registers the activity's own
 ActivityKit token through `/v1/register` and gives the host computer the sealed
 address, the chat id, a key made for this one activity, and the activity's Unix start
 time. Registrations survive a plug-in restart and are removed when the activity ends,
@@ -141,14 +142,25 @@ On a state change, the host posts `{address, state, event, timestamp}` to
 
 ```
 {"t": title, "s": status, "b": start time, "c": chat id, "h": host id,
- "r": approval id, "n": tool name, "d": seconds}
+ "r": approval id, "n": tool name, "d": seconds, "p": project color}
 ```
 
 `status` is `working`, `waiting`, `finished`, or `failed`. The first two use an
 `update` event; the final two use `end`. The relay and Apple receive only the opaque
 address, timing and lifecycle metadata, and `content-state: {"sealed": state}`. The
 widget extension authenticates and decrypts the state on the device, including its
-host and chat binding. Final activities remain for five minutes before dismissal.
+host binding. Final activities remain for five minutes before dismissal.
+
+`p` is an index into the app's project colors, and absent outside projects. Only the phone knows
+these colors, so the registration brings them: `tint` for its chat, and `tints`, an object from
+each project folder to its color.
+
+`tints`, even when empty, also says that the app can show another chat in the same activity. When
+the registered chat's turn ends and `session/list` has another main chat running, the host then
+sends that chat's state as an `update` instead of the `end`, and moves the registration to it. A
+chat that waits for an answer comes first, then the one updated last; the innermost project folder
+around its `cwd` gives its color. `b` is when its turn started, if the host saw that. Without
+`tints`, or with nothing else running, the activity ends with its chat.
 
 `r` and `n` are present only while `waiting` for an approval, and name the chat's oldest
 open request. `r` is the same id as in the approval alert and in the request DSH forwards,
@@ -157,4 +169,4 @@ another is open, the host sends `waiting` again for the next one. `d` is how lon
 took on the host's clock, sent once it is over if the host saw it start. The command itself
 is never in the activity. Older apps ignore these fields.
 
-Tapping an activity opens `dshremote://chat?host=<host id>&chat=<chat id>`.
+Tapping an activity opens `dshremote://chat?host=<host id>&chat=<chat id>`, with the chat it shows.

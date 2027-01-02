@@ -23,6 +23,12 @@ extension ChatActivityStatus {
 }
 
 extension ChatActivityPayload {
+    /// The color of the chat's project, as in the chat list. Outside projects, that of text, as the narwhal has elsewhere.
+    var color: Color {
+        guard let tint, ProjectLook.tints.indices.contains(tint) else { return Theme.label }
+        return ProjectLook.tints[tint]
+    }
+
     var summary: Text {
         switch status {
         case .working: Text("Working")
@@ -38,17 +44,17 @@ extension ChatActivityPayload {
     }
 }
 
-/// The narwhal in the color of the state.
+/// The narwhal in the color of the chat's project. What state the chat is in is shown beside the text.
 struct ChatActivityMark: View {
-    let status: ChatActivityStatus
+    let color: Color
     var size: CGFloat = 44
 
     var body: some View {
         Image(decorative: "Narwhal").resizable().scaledToFit()
             .frame(width: size * 0.64)
-            .foregroundStyle(status.color)
+            .foregroundStyle(color)
             .frame(width: size, height: size)
-            .background(status.color.opacity(0.18), in: .circle)
+            .background(color.opacity(0.18), in: .circle)
     }
 }
 
@@ -126,7 +132,7 @@ struct ChatActivityTile: View {
     var body: some View {
         VStack(spacing: 10) {
             HStack(spacing: 12) {
-                ChatActivityMark(status: payload.status)
+                ChatActivityMark(color: payload.color)
                 ChatActivityHeadline(payload: payload)
             }
             .accessibilityElement(children: .combine)
@@ -156,14 +162,15 @@ struct ChatActivityCompactTrailingView: View {
 
 /// The narwhal alone, or the symbol when there is no room for both.
 struct ChatActivityMinimalView: View {
-    let status: ChatActivityStatus
+    /// Nil when the tile cannot be read.
+    let payload: ChatActivityPayload?
     var showsSymbol = true
 
     var body: some View {
-        if showsSymbol, let symbol = status.symbol {
+        if showsSymbol, let status = payload?.status, let symbol = status.symbol {
             Image(systemName: symbol).foregroundStyle(status.color)
         } else {
-            Image(decorative: "Narwhal").resizable().scaledToFit().frame(width: 22).foregroundStyle(status.color)
+            Image(decorative: "Narwhal").resizable().scaledToFit().frame(width: 22).foregroundStyle(payload?.color ?? Theme.label)
         }
     }
 }

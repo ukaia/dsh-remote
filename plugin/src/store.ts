@@ -26,6 +26,10 @@ export interface ActivityTarget {
   readonly startedAt: number
   /** ActivityKit's unique activity.id, when the phone supplied it. */
   readonly activity?: string
+  /** The color of the chat's project on this phone, as an index the app understands. */
+  readonly tint?: number
+  /** The same for each project folder. Only apps whose tile can move to another chat send it. */
+  readonly tints?: Readonly<Record<string, number>>
 }
 
 export interface PairedDevice {

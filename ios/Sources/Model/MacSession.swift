@@ -419,6 +419,7 @@ final class MacSession: Identifiable {
         listReceived = true
         arrange()
         LiveActivities.shared.reconcile(self)
+        LiveActivities.shared.lookForWork(in: self)
     }
 
     private func receive(control frame: JSON) {
@@ -470,6 +471,8 @@ final class MacSession: Identifiable {
         default: return
         }
         arrange()
+        // A chat's project decides the color of its tile.
+        LiveActivities.shared.refresh(in: self)
     }
 
     private func sortProjects(as ids: [String]) {
@@ -493,10 +496,10 @@ final class MacSession: Identifiable {
             guard let request = Self.request(frame) else { return }
             requests.removeAll { $0.id == request.id }
             requests.append(request)
-            LiveActivities.shared.requestsChanged(in: self)
+            LiveActivities.shared.refresh(in: self)
         case "cancel":
             requests.removeAll { $0.id == frame.eventId.string }
-            LiveActivities.shared.requestsChanged(in: self)
+            LiveActivities.shared.refresh(in: self)
         case "emit": receive(notice: frame.event.string ?? "", frame.args.array)
         default: break
         }
@@ -619,7 +622,7 @@ final class MacSession: Identifiable {
     func answer(_ request: PendingRequest, with value: JSON, timeout: Duration = .seconds(60)) async throws {
         try await call("$events/result", ["clientId": JSON(clientID), "eventId": JSON(request.id), "outcome": ["kind": "result", "value": value]], timeout: timeout)
         requests.removeAll { $0.id == request.id }
-        LiveActivities.shared.requestsChanged(in: self)
+        LiveActivities.shared.refresh(in: self)
     }
 
     /// A background action may arrive before a fresh event stream has replayed its pending request.
