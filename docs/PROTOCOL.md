@@ -76,7 +76,7 @@ streams, and adds:
 | `bridge/createDirectory {path,name}` | Make a folder |
 | `bridge/diff {session,seq,index}` | One changed file, as diff hunks |
 | `bridge/dshVersion` | `{installed, latest, newer, installedTested, latestTested}` |
-| `bridge/providerAccount {provider,range?,refresh?}` | Sanitized provider balance and usage history. `range` is `24h`, `7d` (default) or `30d`. Only a supported adapter (Ollama Cloud or DeepSeek) is queried; unknown and local-only routes answer `unsupported`. No credential or raw provider response is returned. |
+| `bridge/providerAccount {provider,range?,refresh?}` | Sanitized provider balance and usage history. `range` is `24h`, `7d` (default) or `30d`. Only a supported adapter (Ollama Cloud, DeepSeek or 9Router) is queried; for 9Router (provider id `nine-router`) that is a one-token Claude message, at most every 5 minutes unless `refresh` is set, because Claude's session and weekly limits only come with a reply; unknown and local-only routes answer `unsupported`. No credential or raw provider response is returned. |
 | `bridge/costEstimate {chat}` | What a chat and its subagents probably cost in US dollars: `{currency, chat, subagents?}`, each `{amount?, requests, unpriced, models}`. See [Estimated cost](#estimated-cost) |
 | `bridge/costEstimate {provider,today?}` | The same for a provider: `{currency, today, week, month}`, with `models` only in `month` (30 days). `today` is when the phone's day began, in milliseconds |
 | `bridge/setPrice {provider,model,price}` | Set a model's `{input, output, cacheRead?, cacheWrite?}` in US dollars per million tokens; `null` goes back to DSH's price |

@@ -3,10 +3,13 @@ import { HostError, type HostCredentialService } from './host.ts'
 import {
   mapDeepSeekBalance, deepSeekLinks, DEEPSEEK_BALANCE_PROBLEM, DEEPSEEK_SIGNED_OUT_PROBLEM, DEEPSEEK_STATE_PROBLEM,
 } from './provider-account-deepseek.ts'
-import { DEFAULT_RETRY_SECONDS, gatewayCall, requestJson } from './provider-account-http.ts'
+import { DEFAULT_RETRY_SECONDS, gatewayCall, rateLimitProblem, requestJson } from './provider-account-http.ts'
+import {
+  CLAUDE_LIMITS_CACHE_MS, MISSING_NINE_ROUTER_KEY_PROBLEM, NO_CLAUDE_PROBLEM, nineRouterProblem, readClaudeLimits,
+} from './provider-account-nine-router.ts'
 import {
   LOCAL_OLLAMA_PROBLEM, MISSING_OLLAMA_KEY_PROBLEM, OLLAMA_BALANCE_URL, mapOllamaBalance, mapOllamaUsage,
-  ollamaProblem, ollamaUsageURL, rateLimitProblem,
+  ollamaProblem, ollamaUsageURL,
 } from './provider-account-ollama.ts'
 import {
   classifyProvider, resolveRoute, ROUTE_UNAVAILABLE_PROBLEM, UNKNOWN_PROVIDER_PROBLEM, type ProviderTarget,
@@ -72,6 +75,8 @@ export class ProviderAccounts {
   private readonly cache = new Map<string, CachedResponse>()
   /** Provider id -> time before which no account network request may start. */
   private readonly retry = new Map<string, number>()
+  /** Provider id -> the 9Router reading with a used-up limit, until that limit resets. */
+  private readonly usedUp = new Map<string, CachedResponse>()
 
   constructor(options: ProviderAccountOptions) {
     this.gateway = options.gateway
@@ -99,7 +104,7 @@ export class ProviderAccounts {
       const seconds = Math.max(1, Math.ceil((retryAt - checkedAt) / 1_000))
       response = {
         provider, name: target.name, status: 'unavailable', checkedAt, capabilities: target.capabilities,
-        problem: rateLimitProblem(seconds),
+        problem: rateLimitProblem('Ollama Cloud', seconds),
       }
     } else {
       if (retryAt !== undefined && (retryAt <= checkedAt || target.kind !== 'ollama-cloud')) this.retry.delete(provider)
@@ -107,10 +112,11 @@ export class ProviderAccounts {
     }
     // Missing local configuration is not a remote account reading: do not cache it,
     // so adding a key or repairing Models and Keys takes effect on the next check.
-    if (response.problem === MISSING_OLLAMA_KEY_PROBLEM || response.problem === ROUTE_UNAVAILABLE_PROBLEM) {
+    if (response.problem === MISSING_OLLAMA_KEY_PROBLEM || response.problem === MISSING_NINE_ROUTER_KEY_PROBLEM || response.problem === ROUTE_UNAVAILABLE_PROBLEM) {
       this.cache.delete(key)
     } else {
-      this.cache.set(key, { response, expiresAt: this.now() + this.cacheTtlMs })
+      const ttl = target.kind === 'nine-router' && response.status === 'ready' ? CLAUDE_LIMITS_CACHE_MS : this.cacheTtlMs
+      this.cache.set(key, { response, expiresAt: this.now() + ttl })
     }
     return response
   }
@@ -119,6 +125,7 @@ export class ProviderAccounts {
     switch (target.kind) {
       case 'deepseek': return this.checkDeepSeek(target, provider, checkedAt)
       case 'ollama-cloud': return this.checkOllamaCloud(target, provider, range, checkedAt)
+      case 'nine-router': return this.checkNineRouter(target, provider, checkedAt)
       case 'ollama-local':
         return { provider, name: target.name, status: 'unsupported', checkedAt, capabilities: target.capabilities, problem: LOCAL_OLLAMA_PROBLEM }
       case 'ollama-route-unavailable':
@@ -173,6 +180,30 @@ export class ProviderAccounts {
         ? balanceProblem
         : `Balance is unavailable. ${balanceProblem} Usage history is unavailable. ${usageProblem}`,
     }
+  }
+
+  private async checkNineRouter(
+    target: Extract<ProviderTarget, { kind: 'nine-router' }>, provider: string, checkedAt: number,
+  ): Promise<ProviderAccountResponse> {
+    const base = { provider, name: target.name, checkedAt, capabilities: target.capabilities }
+    const { baseURL } = target
+    if (baseURL === undefined) return { ...base, status: 'unavailable', problem: ROUTE_UNAVAILABLE_PROBLEM }
+    const apiKey = await this.resolveCredential(target.apiKeyEnv)
+    if (apiKey === undefined) return { ...base, status: 'unavailable', problem: MISSING_NINE_ROUTER_KEY_PROBLEM }
+    const part = await attempt(() => readClaudeLimits(this.fetchImpl, baseURL, apiKey, this.timeoutMs, this.now))
+    if (!part.ok) {
+      // After Claude refuses once, 9Router refuses by itself until the limit resets, without saying what is left.
+      const usedUp = this.usedUp.get(provider)
+      if (part.failure.options.status === 503 && usedUp !== undefined && checkedAt < usedUp.expiresAt) return usedUp.response
+      return { ...base, status: 'unavailable', problem: nineRouterProblem(part.failure) }
+    }
+    const limits = part.value
+    if (limits === undefined) return { ...base, status: 'unsupported', problem: NO_CLAUDE_PROBLEM }
+    const response: ProviderAccountResponse = { ...base, status: 'ready', balance: { limits } }
+    const resets = limits.flatMap(limit => limit.remainingPercent === 0 && limit.resetsAt !== undefined ? [Date.parse(limit.resetsAt)] : [])
+    if (resets.length > 0) this.usedUp.set(provider, { response, expiresAt: Math.min(...resets) })
+    else this.usedUp.delete(provider)
+    return response
   }
 
   private async checkDeepSeek(

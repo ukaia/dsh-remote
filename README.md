@@ -28,7 +28,7 @@ The pictures show made-up projects.
 - Queue a message, send it into the current turn, or stop DSH
 - See the files a turn changed, with diffs
 - Follow a project's work in one panel: shared tasks, subagents, background work and to-dos
-- See how full a chat's context is and its token usage, with any provider that reports it; see Ollama Cloud and DeepSeek balances and usage history
+- See how full a chat's context is and its token usage, with any provider that reports it; see Ollama Cloud and DeepSeek balances and usage history, and the Claude limits of an account connected to 9Router
 - See what a chat or provider probably cost, worked out from its tokens and list prices, and set your own price for any model
 - Manage projects, browse and search their files, and open a terminal
 - Give each project its own settings: instructions (its AGENTS.md), the model and permissions for new chats, and a mute switch
