@@ -41,6 +41,13 @@ enum RemotePath {
         return prefix.hasSuffix(separator) ? prefix + body : prefix + separator + body
     }
 
+    /// Where a path written in a chat points, from the chat's folder and the person's home.
+    static func absolute(_ path: String, in directory: String, home: String, platform: String = "") -> String {
+        if path.hasPrefix("/") || path.hasPrefix("\\") || isDrive(path) { return path }
+        if path == "~" || path.hasPrefix("~/") || path.hasPrefix("~\\") { return join(home, String(path.dropFirst(2)), platform: platform) }
+        return join(directory, path.hasPrefix("./") ? String(path.dropFirst(2)) : path, platform: platform)
+    }
+
     /// The part of `full` below `base`, for showing beside a search match.
     /// Anything outside `base` (or equal to it) is returned unchanged.
     static func relative(_ full: String, under base: String, platform: String = "") -> String {

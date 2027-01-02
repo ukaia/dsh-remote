@@ -1,10 +1,40 @@
 import Foundation
 
 struct ChatImage: Hashable, Sendable, Identifiable {
+    enum Source: Hashable, Sendable {
+        /// Kept by DSH with the chat.
+        case attachment(JSON)
+        /// Any image file on the computer, which an answer names.
+        case file(path: String)
+    }
+
     var id: String
-    var reference: JSON
-    var aspectRatio: Double
+    var source: Source
+    /// Not known for a file until it is loaded.
+    var aspectRatio: Double?
     var name: String?
+}
+
+extension ChatImage {
+    /// The same path in another answer is another image: the file can have changed in between.
+    init(_ image: MarkdownImage, in itemID: String) {
+        self.init(id: itemID + "/" + image.path, source: .file(path: image.path), name: image.name)
+    }
+}
+
+extension ChatItem {
+    /// In the order they are shown.
+    var images: [ChatImage] {
+        switch content {
+        case .prompt(_, let images, _): images
+        case .activity(let steps): steps.flatMap(\.images)
+        case .answer(let blocks, _): blocks.flatMap { block -> [ChatImage] in
+            guard case .images(let images) = block.content else { return [] }
+            return images.map { ChatImage($0, in: id) }
+        }
+        case .changes, .notice: []
+        }
+    }
 }
 
 struct ToolStep: Identifiable, Hashable, Sendable {
@@ -293,7 +323,7 @@ actor TranscriptBuilder {
         guard block.type.string == "image", let id = block.attachment.attachmentId.string else { return nil }
         let width = block.attachment.width.double ?? 1
         let height = block.attachment.height.double ?? 1
-        return ChatImage(id: id, reference: block.attachment, aspectRatio: height > 0 ? width / height : 1, name: block.attachment.name.string)
+        return ChatImage(id: id, source: .attachment(block.attachment), aspectRatio: height > 0 ? width / height : 1, name: block.attachment.name.string)
     }
 }
 

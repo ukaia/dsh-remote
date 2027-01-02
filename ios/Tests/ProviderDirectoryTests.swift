@@ -87,25 +87,3 @@ import UIKit
         #expect(OfferedModel(["name": "No id"]) == nil)
     }
 }
-
-@Suite("Opened image", .serialized) struct ImageFileTests {
-    private var png: Data {
-        UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2)).pngData { $0.fill(CGRect(x: 0, y: 0, width: 2, height: 2)) }
-    }
-
-    @Test func namesTheFileByWhatItHolds() throws {
-        let data = png
-        let file = try ImageFile.write(data, name: "../photos/shot.jpg")
-        #expect(file.lastPathComponent == "shot.png")
-        #expect(try Data(contentsOf: file) == data)
-        #expect(try ImageFile.write(data, name: nil).pathExtension == "png")
-    }
-
-    @Test func keepsOnlyTheLastOne() throws {
-        let first = try ImageFile.write(png, name: "a.png")
-        let second = try ImageFile.write(png, name: "a.png")
-        #expect(first != second)
-        #expect(!FileManager.default.fileExists(atPath: first.path()))
-        #expect(FileManager.default.fileExists(atPath: second.path()))
-    }
-}

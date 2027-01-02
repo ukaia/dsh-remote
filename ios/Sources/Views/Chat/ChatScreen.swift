@@ -230,7 +230,7 @@ struct TranscriptView: View {
             }
             .animation(.snappy, value: isFollowing)
             .overlay { EmptyTranscript(chat: chat) }
-            .quickLookPreview(Bindable(chat).openedImage)
+            .quickLookPreview(Bindable(chat).openedImage, in: chat.openedImages)
             // Opens at the end: once the messages are there, scroll to the last row itself.
             // Anchoring the first layout to the bottom guessed wrong when rows were tall,
             // and scrolled past the real rows into empty space; reaching for the last row

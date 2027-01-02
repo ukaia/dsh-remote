@@ -43,6 +43,7 @@ Done.
             case .quote: "quote"
             case .table: "table"
             case .rule: "rule"
+            case .images: "images"
             }
         }
         #expect(kinds == ["heading", "paragraph", "list", "code", "table", "list", "quote", "rule", "paragraph"])
