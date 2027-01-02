@@ -1,6 +1,34 @@
 import Foundation
 import SwiftUI
 
+/// An image on the computer that an answer shows.
+struct MarkdownImage: Hashable, Sendable {
+    /// As written: absolute, below the home folder, or relative to the chat's folder.
+    var path: String
+    var name: String
+
+    init(path: String, name: String) {
+        self.path = path
+        self.name = name
+    }
+
+    /// Nil for an image on the web. The parser makes a URL of whatever is written, so a path is taken back out of it.
+    init?(_ url: URL, caption: String) {
+        guard var path = url.absoluteString.removingPercentEncoding else { return nil }
+        switch url.scheme?.lowercased() {
+        case nil: break
+        case "file"?:
+            path = String(path.dropFirst("file://".count))
+            if path.wholeMatch(of: #/\/[A-Za-z]:.*/#) != nil { path.removeFirst() }
+        // `C:\a.png` reads as a URL of the scheme `C`.
+        case let scheme? where scheme.count == 1: break
+        default: return nil
+        }
+        guard !path.isEmpty else { return nil }
+        self.init(path: path, name: caption.isEmpty ? RemotePath.lastComponent(of: path) : caption)
+    }
+}
+
 /// Block structure of a Markdown answer, parsed off the main thread.
 struct MarkdownBlock: Identifiable, Hashable, Sendable {
     struct ListItem: Identifiable, Hashable, Sendable {
@@ -19,6 +47,7 @@ struct MarkdownBlock: Identifiable, Hashable, Sendable {
         case list([ListItem])
         case quote(AttributedString)
         case table(header: [AttributedString], rows: [[AttributedString]])
+        case images([MarkdownImage])
         case rule
     }
 
@@ -45,16 +74,62 @@ enum Markdown {
         for run in result.runs where run.inlinePresentationIntent?.contains(.code) == true {
             result[run.range].swiftUI.backgroundColor = Theme.inlineCode
         }
+        // Loading one from the web would tell its server that, and from where, the chat is read. A link leaves that to a tap.
+        for run in result.runs {
+            if let url = run.imageURL, ["http", "https"].contains(url.scheme?.lowercased()) { result[run.range].link = url }
+        }
         return result
+    }
+
+    private static func image(_ run: AttributedString.Runs.Run, in text: AttributedString) -> MarkdownImage? {
+        // The parser puts this character where a caption is missing.
+        run.imageURL.flatMap { MarkdownImage($0, caption: String(text[run.range].characters).replacing("\u{FFFC}", with: "")) }
+    }
+
+    private static func images(in text: AttributedString) -> [MarkdownImage] { text.runs.compactMap { image($0, in: text) } }
+
+    /// The text of a paragraph with the images between it, each on its own. Images side by side stay together.
+    private static func split(_ paragraph: AttributedString) -> [MarkdownBlock.Content] {
+        var parts: [MarkdownBlock.Content] = []
+        var text = AttributedString()
+        var row: [MarkdownImage] = []
+        func flushText() {
+            while let first = text.characters.first, first.isWhitespace { text.characters.removeFirst() }
+            while let last = text.characters.last, last.isWhitespace { text.characters.removeLast() }
+            if !text.characters.isEmpty { parts.append(.paragraph(text)) }
+            text = AttributedString()
+        }
+        func flushRow() {
+            if !row.isEmpty { parts.append(.images(row)) }
+            row = []
+        }
+        for run in paragraph.runs {
+            if let image = image(run, in: paragraph) {
+                flushText()
+                if !row.contains(image) { row.append(image) }
+            } else {
+                let piece = paragraph[run.range]
+                if !piece.characters.allSatisfy(\.isWhitespace) { flushRow() }
+                text += piece
+            }
+        }
+        flushText()
+        flushRow()
+        return parts
     }
 
     static func parse(_ text: String, firstID: Int = 0) -> [MarkdownBlock] {
         var blocks: [MarkdownBlock] = []
         var paragraph: [Substring] = []
-        func add(_ content: MarkdownBlock.Content) { blocks.append(MarkdownBlock(id: firstID + blocks.count, content: content)) }
+        /// Images inside anything but a paragraph leave their caption there and follow it.
+        func add(_ content: MarkdownBlock.Content, images: [MarkdownImage] = []) {
+            blocks.append(MarkdownBlock(id: firstID + blocks.count, content: content))
+            if !images.isEmpty { blocks.append(MarkdownBlock(id: firstID + blocks.count, content: .images(images))) }
+        }
         func flush() {
             guard !paragraph.isEmpty else { return }
-            add(.paragraph(inline(paragraph.joined(separator: "\n"))))
+            let text = inline(paragraph.joined(separator: "\n"))
+            if images(in: text).isEmpty { add(.paragraph(text)) } else { for part in split(text) { add(part) } }
             paragraph.removeAll()
         }
 
@@ -81,7 +156,8 @@ enum Markdown {
                 flush()
             } else if let (level, title) = heading(trimmed) {
                 flush()
-                add(.heading(level: level, inline(title)))
+                let text = inline(title)
+                add(.heading(level: level, text), images: images(in: text))
             } else if isRule(trimmed) {
                 flush()
                 add(.rule)
@@ -95,7 +171,8 @@ enum Markdown {
                     quoted.append(body.first == " " ? body.dropFirst() : body)
                     index += 1
                 }
-                add(.quote(inline(quoted.joined(separator: "\n"))))
+                let text = inline(quoted.joined(separator: "\n"))
+                add(.quote(text), images: images(in: text))
                 continue
             } else if paragraph.isEmpty, index + 1 < lines.count, trimmed.contains("|"), isTableDivider(lines[index + 1]) {
                 let header = cells(trimmed)
@@ -107,7 +184,7 @@ enum Markdown {
                     rows.append(Array(row.prefix(header.count)))
                     index += 1
                 }
-                add(.table(header: header.map(inline), rows: rows))
+                add(.table(header: header.map(inline), rows: rows), images: rows.joined().flatMap(images(in:)))
                 continue
             } else if listMarker(line) != nil {
                 flush()
@@ -122,9 +199,10 @@ enum Markdown {
                     } else { break }
                     index += 1
                 }
-                add(.list(items.enumerated().map { offset, item in
-                    .init(id: offset, depth: item.depth, marker: item.marker, isChecked: item.checked, text: inline(item.text.joined(separator: "\n")))
-                }))
+                let list = items.enumerated().map { offset, item in
+                    MarkdownBlock.ListItem(id: offset, depth: item.depth, marker: item.marker, isChecked: item.checked, text: inline(item.text.joined(separator: "\n")))
+                }
+                add(.list(list), images: list.flatMap { images(in: $0.text) })
                 continue
             } else {
                 paragraph.append(line)

@@ -10,7 +10,7 @@ struct ChatItemView: View {
     var body: some View {
         switch item.content {
         case .prompt(let text, let images, let files): PromptBubble(text: text, images: images, files: files, chat: chat)
-        case .answer(let blocks, let source): AnswerView(blocks: blocks, source: source, seq: item.seq, chat: chat, runner: runner, showsActions: endsTurn)
+        case .answer(let blocks, let source): AnswerView(blocks: blocks, source: source, itemID: item.id, seq: item.seq, chat: chat, runner: runner, showsActions: endsTurn)
         case .activity(let steps): ActivityView(steps: steps, chat: chat)
         case .changes(let changes): ChangesCard(changes: changes, chat: chat)
         case .notice(let kind, let text, let details): NoticeView(kind: kind, text: text, details: details, chat: chat, runner: runner)
@@ -43,6 +43,7 @@ private struct PromptBubble: View {
 private struct AnswerView: View {
     let blocks: [MarkdownBlock]
     let source: String
+    let itemID: ChatItem.ID
     let seq: Int?
     let chat: ChatModel
     let runner: ActionRunner
@@ -55,7 +56,7 @@ private struct AnswerView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            MarkdownView(blocks: blocks)
+            MarkdownView(blocks: blocks, answer: .init(itemID: itemID, chat: chat))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contextMenu { Group { CopyButton(text: source); ShareLink(item: source); branchButton(action: branch) }.menuIconColors() }
             if showsActions {
@@ -93,17 +94,25 @@ private struct AnswerView: View {
 }
 
 struct MarkdownView: View {
+    /// The answer the text is from, whose chat loads its images. A file has none, and shows their captions.
+    struct Answer {
+        let itemID: ChatItem.ID
+        let chat: ChatModel
+    }
+
     let blocks: [MarkdownBlock]
+    var answer: Answer?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            ForEach(blocks) { MarkdownBlockView(content: $0.content) }
+            ForEach(blocks) { MarkdownBlockView(content: $0.content, answer: answer) }
         }
     }
 }
 
 private struct MarkdownBlockView: View {
     let content: MarkdownBlock.Content
+    let answer: MarkdownView.Answer?
 
     var body: some View {
         switch content {
@@ -130,6 +139,12 @@ private struct MarkdownBlockView: View {
                 .overlay(alignment: .leading) { Capsule().fill(.quaternary).frame(width: 3) }
         case .table(let header, let rows): MarkdownTable(header: header, rows: rows)
         case .rule: Divider()
+        case .images(let images):
+            if let answer {
+                ImageStrip(images: images.map { ChatImage($0, in: answer.itemID) }, chat: answer.chat, height: 220)
+            } else {
+                Text(images.map(\.name).joined(separator: "\n")).foregroundStyle(.secondary)
+            }
         }
     }
 }
@@ -204,7 +219,7 @@ private struct ActivityView: View {
             }
             let images = steps.flatMap(\.images)
             if !images.isEmpty {
-                ScrollView(.horizontal) { HStack { ForEach(images) { RemoteImage(image: $0, chat: chat).frame(height: 160) } } }.scrollIndicators(.hidden)
+                ImageStrip(images: images, chat: chat, height: 160)
             }
         }
         .sheet(item: Binding { selected.flatMap { id in steps.first { $0.id == id } } } set: { selected = $0?.id }) { StepDetail(step: $0) }
@@ -330,39 +345,63 @@ private struct NoticeView: View {
     }
 }
 
-/// An image kept on the Mac, loaded when it scrolls into view. A tap opens it in Quick Look.
+/// Images side by side. All are equally high before and after they load, so nothing below them moves.
+private struct ImageStrip: View {
+    let images: [ChatImage]
+    let chat: ChatModel
+    let height: CGFloat
+
+    var body: some View {
+        ScrollView(.horizontal) { HStack { ForEach(images) { RemoteImage(image: $0, chat: chat).frame(height: height) } } }.scrollIndicators(.hidden)
+    }
+}
+
+/// An image kept on the computer, loaded when it scrolls into view. A tap opens it in Quick Look, or tries again.
 struct RemoteImage: View {
     let image: ChatImage
     let chat: ChatModel
-    @State private var loaded: Loaded?
+    @Environment(MacSession.self) private var session
+    @State private var picture: UIImage?
     @State private var failed = false
-    private static let cache = NSCache<NSString, Loaded>()
+    @State private var attempt = 0
 
-    /// The picture to draw, and the original to open.
-    private final class Loaded {
-        let picture: UIImage
-        let data: Data
-        init(picture: UIImage, data: Data) { self.picture = picture; self.data = data }
-    }
+    private struct Load: Equatable { var id: ChatImage.ID; var attempt: Int }
 
     var body: some View {
-        Button { if let loaded { chat.openedImage = try? ImageFile.write(loaded.data, name: image.name) } } label: {
-            RoundedRectangle(cornerRadius: Theme.Radius.medium).fill(Theme.inset)
-                .aspectRatio(image.aspectRatio, contentMode: .fit)
+        Button { if failed { attempt += 1 } else { chat.open(image) } } label: {
+            RoundedRectangle(cornerRadius: Theme.Radius.medium).fill(picture == nil ? Theme.inset : .clear)
+                .aspectRatio(aspectRatio, contentMode: .fit)
                 .overlay {
-                    if let loaded { Image(uiImage: loaded.picture).resizable().scaledToFit() } else if failed { Image(systemName: "photo.badge.exclamationmark").foregroundStyle(.secondary) } else { ProgressView() }
+                    if let picture {
+                        // Behind transparent parts only, not around a picture that is wider than its place.
+                        Image(uiImage: picture).resizable().scaledToFit().background(Theme.inset).clipShape(.rect(cornerRadius: Theme.Radius.medium))
+                    } else if failed {
+                        VStack(spacing: 6) {
+                            Image(systemName: "photo.badge.exclamationmark").imageScale(.large)
+                            if let name = image.name { Text(name).font(.caption).lineLimit(2).multilineTextAlignment(.center) }
+                            Text("Try Again").font(.footnote.weight(.medium)).foregroundStyle(Theme.label)
+                        }
+                        .foregroundStyle(.secondary).minimumScaleFactor(0.7).padding(8)
+                    } else {
+                        ProgressView()
+                    }
                 }
-                .clipShape(.rect(cornerRadius: Theme.Radius.medium))
                 .contentShape(.rect)
         }
-        .buttonStyle(.plain).disabled(loaded == nil)
-        .accessibilityLabel(image.name ?? String(localized: "Image")).accessibilityHint("Opens the image full screen")
-        .task(id: image.id) {
-            if let cached = Self.cache.object(forKey: image.id as NSString) { loaded = cached; return }
-            guard let data = try? await chat.image(image), let decoded = await UIImage(data: data)?.byPreparingForDisplay() else { failed = !Task.isCancelled; return }
-            let result = Loaded(picture: decoded, data: data)
-            Self.cache.setObject(result, forKey: image.id as NSString)
-            loaded = result
+        .buttonStyle(.plain).disabled(picture == nil && !failed)
+        .accessibilityLabel(image.name ?? String(localized: "Image"))
+        .accessibilityValue(failed ? Text("Could not be loaded") : Text(verbatim: ""))
+        .accessibilityHint(failed ? Text("Tries again") : Text("Opens the image full screen"))
+        .task(id: Load(id: image.id, attempt: attempt)) {
+            guard picture == nil else { return }
+            failed = false
+            do { picture = try await chat.picture(image) } catch { failed = !Task.isCancelled }
         }
+        .onChange(of: session.isOnline) { if session.isOnline, failed { attempt += 1 } }
+    }
+
+    /// The size of a file is only known once it is loaded. Very long ones are fitted in, as the strip has one height.
+    private var aspectRatio: Double {
+        image.aspectRatio ?? picture.map { min(max($0.size.width / $0.size.height, 0.45), 1.55) } ?? 1.55
     }
 }

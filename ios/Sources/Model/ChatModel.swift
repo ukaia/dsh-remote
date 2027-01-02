@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UIKit
 
 struct PromptAttachment: Identifiable, Hashable, Sendable {
     var id = UUID()
@@ -90,6 +91,19 @@ final class ChatModel: Identifiable {
     /// An image opened from the transcript. Kept here and not in its row, which a lazy
     /// stack can drop, or a finished turn replace, while the image is on screen.
     var openedImage: URL?
+    /// The ones to swipe through from there.
+    private(set) var openedImages: [URL] = []
+    /// The originals of the images loaded so far, by computer, chat and image, so opening a chat again does not load them again.
+    private static var imageFiles: [[String]: URL] = [:]
+    private static let pictures: NSCache<NSURL, UIImage> = {
+        let cache = NSCache<NSURL, UIImage>()
+        cache.totalCostLimit = 100_000_000
+        return cache
+    }()
+    #if DEBUG
+    /// For tests and previews, which have no computer to ask.
+    @ObservationIgnored var sampleImage: ((ChatImage) async throws -> Data)?
+    #endif
     var summary: ChatSummary? { chatID.flatMap { session.chats[$0] } }
     var isRunning: Bool { summary?.isRunning ?? false }
     var model: ModelChoice? { summary?.model ?? draftModel ?? projectDefaults?.model ?? session.defaultModel }
@@ -345,9 +359,51 @@ final class ChatModel: Identifiable {
         try await session.call("session/resumeQueue", ["request": ["sessionId": JSON(chatID)]])
     }
 
-    func image(_ image: ChatImage) async throws -> Data {
+    // MARK: Images
+
+    private func key(_ image: ChatImage) -> [String] { [session.id, chatID ?? "", image.id] }
+
+    /// The image to draw in the chat. Its original is kept to be opened.
+    func picture(_ image: ChatImage) async throws -> UIImage {
+        let file: URL
+        if let known = Self.imageFiles[key(image)] { file = known } else { file = try await ImageFile.write(data(of: image), name: image.name) }
+        if let cached = Self.pictures.object(forKey: file as NSURL) { return cached }
+        guard let picture = await ImageFile.picture(at: file) else {
+            Self.imageFiles[key(image)] = nil
+            try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+            throw BridgeError.failed("This image can't be shown.")
+        }
+        Self.imageFiles[key(image)] = file
+        Self.pictures.setObject(picture, forKey: file as NSURL, cost: picture.cgImage.map { $0.bytesPerRow * $0.height } ?? 0)
+        return picture
+    }
+
+    /// Opens an image, with the others of this chat that were loaded beside it.
+    func open(_ image: ChatImage) {
+        guard let file = Self.imageFiles[key(image)] else { return }
+        // The same image can be in a chat twice, but is one stop on the way through.
+        var seen = Set<URL>()
+        let files = (items + live + outgoing).flatMap(\.images).compactMap { Self.imageFiles[key($0)] }.filter { seen.insert($0).inserted }
+        openedImages = files.contains(file) ? files : [file]
+        openedImage = file
+    }
+
+    private func data(of image: ChatImage) async throws -> Data {
+        #if DEBUG
+        if let sampleImage { return try await sampleImage(image) }
+        #endif
         guard let chatID else { throw BridgeError.closed }
-        let result = try await session.call("session/attachment", ["request": ["sessionId": JSON(chatID), "attachment": image.reference]])
+        let result: JSON
+        switch image.source {
+        case .attachment(let reference):
+            result = try await session.call("session/attachment", ["request": ["sessionId": JSON(chatID), "attachment": reference]])
+        case .file(let path):
+            let location: JSON = ["path": JSON(RemotePath.absolute(path, in: directory ?? "", home: session.home, platform: session.platform))]
+            let found = try await session.call("workspaceFiles/stat", ["workspaceFileScopeId": JSON(chatID), "location": location])
+            // The same limit as in the file browser.
+            guard (found.bytes.int ?? 0) < 20_000_000 else { throw BridgeError.failed("This image is too large to show here.") }
+            result = try await session.call("workspaceFiles/readBytes", ["workspaceFileScopeId": JSON(chatID), "location": location, "options": [:]])
+        }
         guard let data = result.data.string.flatMap({ Data(base64Encoded: $0) }) else { throw BridgeError.failed("The image could not be read.") }
         return data
     }
