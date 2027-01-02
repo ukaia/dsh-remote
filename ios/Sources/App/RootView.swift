@@ -49,9 +49,7 @@ struct MacView: View {
         }
         // Over the chat the panel is a sheet, which should not follow to the next chat.
         .onChange(of: router.place) { if width == .compact { router.isShowingActivity = false } }
-        .onChange(of: router.openPlace, initial: true) {
-            if case .chat(.chat(let id)) = router.openPlace { app.visibleChat = id } else { app.visibleChat = nil }
-        }
+        .onChange(of: router.openChatID, initial: true) { app.visibleChat = router.openChatID }
         .onChange(of: app.chatToShow, initial: true) {
             guard let target = app.chatToShow, target.host == session.id else { return }
             router.open(.chat(target.chat))

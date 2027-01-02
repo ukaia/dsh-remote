@@ -8,23 +8,24 @@ extension EnvironmentValues {
 /// The closed-Duo list's upper status controls use native toolbar placement.
 struct GlobalToolbarControls: ToolbarContent {
     var body: some ToolbarContent {
-        ToolbarItem(placement: .topBarTrailing) { NeedsAttentionButton() }
+        ToolbarItem(placement: .topBarTrailing) { RecentChatsButton() }
         ToolbarSpacer(.fixed, placement: .topBarTrailing)
         ToolbarItem(placement: .topBarTrailing) { DefaultProviderUsageButton() }
     }
 }
 
-private struct NeedsAttentionButton: View {
+/// The way to the other chats, with how many of them are at work or wait for an answer.
+struct RecentChatsButton: View {
     @Environment(MacSession.self) private var session
-    @State private var isShowingAttention = false
+    @Environment(Router.self) private var router
+    @State private var isShowingChats = false
 
     var body: some View {
-        Button { isShowingAttention = true } label: {
-            Label("Needs Attention", systemImage: "bell").labelStyle(.iconOnly)
-        }
-        .badge(session.requests.count)
-        .accessibilityValue(session.requests.isEmpty ? Text(verbatim: "") : Text("\(session.requests.count) waiting"))
-        .sheet(isPresented: $isShowingAttention) { NeedsAttentionView() }
+        let active = ChatOverview(session, besides: router.openChatID).activeCount
+        Button("Recent Chats", systemImage: "clock") { isShowingChats = true }
+            .badge(active)
+            .accessibilityValue(active == 0 ? Text(verbatim: "") : Text("\(active) active"))
+            .sheet(isPresented: $isShowingChats) { RecentChatsView() }
     }
 }
 
@@ -77,35 +78,62 @@ private struct DefaultProviderUsageButton: View {
     }
 }
 
-/// Approvals and questions across all chats, opened from the bell.
-private struct NeedsAttentionView: View {
+/// The chats that work or wait, and the last ones used. It stays current while it is open.
+struct RecentChatsView: View {
     @Environment(MacSession.self) private var session
     @Environment(Router.self) private var router
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        let chats = ChatOverview(session, besides: router.openChatID)
         NavigationStack {
             List {
-                ForEach(session.requests) { request in
-                    Button {
-                        router.open(.chat(request.chatID))
-                        dismiss()
-                    } label: {
-                        WaitingRow(request: request).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+                if chats.activeCount > 0 {
+                    Section("Active") {
+                        ForEach(chats.waiting) { request in
+                            Button { open(request.chatID) } label: { WaitingRow(request: request).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect) }
+                        }
+                        ForEach(chats.working) { chat in Button { open(chat.id) } label: { RecentChatRow(chat: chat) } }
                     }
-                    .buttonStyle(.plain)
+                }
+                if !chats.recent.isEmpty {
+                    Section("Recent") {
+                        ForEach(chats.recent) { chat in Button { open(chat.id) } label: { RecentChatRow(chat: chat) } }
+                    }
                 }
             }
+            .buttonStyle(.plain)
             .listCanvas()
             .overlay {
-                if session.requests.isEmpty {
-                    ContentUnavailableView("All Caught Up", systemImage: "checkmark.circle", description: Text("Approvals and questions from your chats will appear here."))
-                }
+                if chats.activeCount == 0, chats.recent.isEmpty { ContentUnavailableView("No Other Chats", systemImage: "clock") }
             }
-            .navigationTitle("Needs Attention").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("Recent Chats").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close", systemImage: "xmark") { dismiss() } } }
         }
         .presentationDetents([.medium, .large])
+    }
+
+    private func open(_ chatID: String) {
+        dismiss()
+        router.open(.chat(chatID))
+    }
+}
+
+private struct RecentChatRow: View {
+    let chat: ChatSummary
+    @Environment(MacSession.self) private var session
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 8) {
+                Text(chat.displayTitle).fontWeight(chat.isUnread ? .semibold : .regular).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                ChatState(chat: chat)
+            }
+            if let project = session.project(containing: chat.id) { Text(project.title).font(.footnote).foregroundStyle(.secondary).lineLimit(1) }
+            if chat.isRunning, !chat.progress.isEmpty { Text(chat.progress).font(.subheadline).foregroundStyle(.secondary).lineLimit(2) }
+        }
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
     }
 }
 

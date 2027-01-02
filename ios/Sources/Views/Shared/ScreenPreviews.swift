@@ -36,6 +36,10 @@ import SwiftUI
     NavigationStack { ModelsView() }
 }
 
+#Preview("Recent Chats", traits: .modifier(PreviewSession())) {
+    RecentChatsView()
+}
+
 @MainActor @Observable
 private final class PreviewData {
     let app = AppModel()
@@ -107,7 +111,7 @@ private struct PreviewWindow: View {
 private enum PreviewFrames {
     static let workspace: JSON = ["type": "baseline", "value": [
         "items": [
-            ["workspaceId": "garden", "title": "Garden Planner", "path": "/Users/me/Garden Planner", "sessionIds": ["notes", "tests"]],
+            ["workspaceId": "garden", "title": "Garden Planner", "path": "/Users/me/Garden Planner", "sessionIds": ["notes", "tests", "beds"]],
             ["workspaceId": "site", "title": "Recipe Site", "path": "/Users/me/Recipe Site", "sessionIds": ["images"]],
         ],
         "archivedSessionIds": [], "pinnedSessionIds": ["notes"],
@@ -116,6 +120,11 @@ private enum PreviewFrames {
     static let list: JSON = ["items": [
         chat("notes", "Write the release notes", minutesAgo: 4),
         chat("tests", "Fix the watering schedule tests", minutesAgo: 1, isRunning: true),
+        chat("beds", "Copy beds from last year", minutesAgo: 2, isRunning: true, todos: [
+            ["content": "Read last year's plan", "status": "completed"],
+            ["content": "Match the beds by name", "status": "in_progress"],
+            ["content": "Run the tests", "status": "pending"],
+        ]),
         chat("images", "Make recipe photos load faster on slow connections", minutesAgo: 95),
         chat("trip", "Packing list for the weekend", minutesAgo: 60 * 26),
     ]]
@@ -161,9 +170,9 @@ private enum PreviewFrames {
         ]]]),
     ]]
 
-    private static func chat(_ id: String, _ title: String, minutesAgo: Double, isRunning: Bool = false) -> JSON {
+    private static func chat(_ id: String, _ title: String, minutesAgo: Double, isRunning: Bool = false, todos: JSON = []) -> JSON {
         ["sessionId": JSON(id), "updatedAt": .number((Date.now.timeIntervalSince1970 - minutesAgo * 60) * 1000), "running": .bool(isRunning),
-         "projections": ["values": ["title": JSON(title)]]]
+         "projections": ["values": ["title": JSON(title), "todos": todos]]]
     }
 
     private static func event(_ seq: Int, _ type: String, _ data: JSON) -> JSON {
