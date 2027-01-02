@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createDecipheriv } from 'node:crypto'
-import { mkdtemp, readFile, stat } from 'node:fs/promises'
+import { mkdtemp, open, readFile, stat } from 'node:fs/promises'
 import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
@@ -12,7 +12,7 @@ import { newKey, parseLink, Phone } from './phone.mjs'
 
 const directory = await mkdtemp(join(tmpdir(), 'bridge-test-'))
 await build({ stdin: { contents: "export * from './src/server.ts'; export * from './src/store.ts'; export * from './src/slim.ts'; export * from './src/dsh.ts'; export * from './src/push.ts'; export * from './src/directories.ts'; export * from './src/platform.ts'", resolveDir: '.', loader: 'ts' }, outfile: join(directory, 'b.mjs'), bundle: true, platform: 'node', format: 'esm', banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" } })
-const { BridgeServer, BridgeStore, createVersionCheck, feedVersion, isNewer, deliver, deliverActivity, registerActivity, unregisterActivity, chatOf, pushTarget, activityChat, activityTarget, seal, watch, watchActivity, slimControl, slimFollow, slimList, updateFeed, folderLocation, folderNameAllowed, absoluteFolderPath, directoryFailureMessage, computerNoun } = await import(pathToFileURL(join(directory, 'b.mjs')).href)
+const { BridgeServer, BridgeStore, createVersionCheck, feedVersion, isNewer, deliver, deliverActivity, registerActivity, unregisterActivity, chatOf, pushTarget, activityChat, activityTarget, seal, watch, watchActivity, slimControl, slimFollow, slimList, updateFeed, folderLocation, folderNameAllowed, absoluteFolderPath, directoryFailureMessage, computerNoun, phoneAddresses, localNames, isHiddenFolder } = await import(pathToFileURL(join(directory, 'b.mjs')).href)
 
 const peers = []
 let aborted = 0
@@ -145,6 +145,14 @@ test('Windows state files are restricted to the current user by an NTFS ACL', { 
     assert.deepEqual([...new Set(sids)], [current], `${target} is accessible to someone other than the current user`)
   }
 })
+test('Windows state files can be replaced while another program reads them', { skip: process.platform !== 'win32' }, async () => {
+  const busyDirectory = join(directory, 'busy-state')
+  const busyStore = new BridgeStore(busyDirectory)
+  busyStore.add({ id: 'busy', publicKey: 'busy-key', name: 'before', model: 'Node', pairedAt: 1, lastSeenAt: 1 })
+  const reader = await open(join(busyDirectory, 'devices.json'), 'r')
+  try { busyStore.touch('busy', { name: 'after' }) } finally { await reader.close() }
+  assert.equal(new BridgeStore(busyDirectory).get('busy').name, 'after')
+})
 test('pairs, reconnects with the same key, and stores no secret', async () => {
   const { link, key, phone } = await pair()
   assert.deepEqual(await phone.call('test/echo', { a: 1 }), { a: 1 })
@@ -251,6 +259,17 @@ test('Windows drive roots and UNC paths get sensible folder names and parents', 
   assert.deepEqual(folderLocation('/', 'linux'), { name: '/', parent: null })
   assert.deepEqual(folderLocation('/Users/me', 'darwin'), { name: 'me', parent: '/Users' })
 })
+test('folder browsing leaves out what the computer itself hides', () => {
+  for (const name of ['AppData', '$RECYCLE.BIN', '$Recycle.Bin', 'System Volume Information']) assert.ok(isHiddenFolder(name, false, 'win32'), name)
+  // Old Windows folder names are links that refuse to open. A real folder with the same name is the person's own.
+  for (const name of ['Application Data', 'Cookies', 'My Documents', 'Templates', 'Documents and Settings']) {
+    assert.ok(isHiddenFolder(name, true, 'win32'), name)
+    assert.ok(!isHiddenFolder(name, false, 'win32'), name)
+  }
+  for (const name of ['Documents', 'Projects']) assert.ok(!isHiddenFolder(name, true, 'win32'), name)
+  for (const platform of ['win32', 'linux', 'darwin']) assert.ok(isHiddenFolder('.git', false, platform), platform)
+  for (const name of ['AppData', '$RECYCLE.BIN', 'Cookies']) assert.ok(!isHiddenFolder(name, true, 'linux'), name)
+})
 test('folder names reject what Windows cannot store while POSIX names stay as they were', () => {
   for (const good of ['New project', 'café', 'a.b', 'CONsole', 'COM10']) assert.ok(folderNameAllowed(good, 'win32'), good)
   for (const bad of ['CON', 'con.txt', 'NUL', 'aux', 'COM1', 'LPT9', 'COM¹', 'CONIN$', 'bad:name', 'what?', 'a<b', 'a|b', 'a"b', 'a*b', 'trail.', 'tab\tname']) {
@@ -282,6 +301,27 @@ test('folder errors and computer wording follow the host platform', () => {
   assert.equal(computerNoun('darwin'), 'Mac')
   assert.equal(computerNoun('win32'), 'PC')
   assert.equal(computerNoun('linux'), 'computer')
+})
+test('a server full of container networks still offers the phone its LAN, VPN and name', () => {
+  const on = (address, more = {}) => [{ address, family: 'IPv4', internal: false, ...more }]
+  // The shape of a real ZimaOS server: one network card, Tailscale, and a bridge per Docker app.
+  const interfaces = { lo: on('127.0.0.1', { internal: true }), eth0: on('192.168.1.20'), virbr0: on('192.168.122.1'), docker0: on('172.17.0.1') }
+  for (let index = 0; index < 22; index += 1) interfaces[`br-${(0xb2e9b7157800 + index).toString(16)}`] = on(`172.${18 + index}.0.1`)
+  interfaces.veth12ab34c = on('169.254.3.4')
+  interfaces.tailscale0 = on('100.100.1.2')
+  assert.deepEqual(phoneAddresses(interfaces, ['nas', 'nas.local']), ['192.168.1.20', '100.100.1.2', 'nas', 'nas.local'])
+  // A bridge someone made for the network card carries the LAN address, as on Proxmox and Unraid.
+  assert.deepEqual(phoneAddresses({ br0: on('192.168.1.5'), 'br-lan': on('10.0.0.5') }, ['nas']), ['192.168.1.5', '10.0.0.5', 'nas'])
+  // Many LAN addresses never push out the VPN address or the names.
+  const many = Object.fromEntries(Array.from({ length: 12 }, (_, index) => [`eth${index}`, on(`10.0.${index}.1`)]))
+  const offered = phoneAddresses({ ...many, tailscale0: on('100.100.1.2') }, ['nas', 'nas.local'])
+  assert.equal(offered.length, 8)
+  assert.deepEqual(offered.slice(-3), ['100.100.1.2', 'nas', 'nas.local'])
+})
+test('a computer is offered by its plain name and its name on the local network', () => {
+  assert.deepEqual(localNames('GHOST'), ['GHOST', 'GHOST.local'])
+  assert.deepEqual(localNames('nas.local'), ['nas.local'])
+  assert.deepEqual(localNames('nas.example.org'), ['nas.example.org'])
 })
 test('history trimming keeps the conversation and the paging position', () => {
   const event = (seq, type, data) => ({ type: 'event', event: { type, seq, time: 1, data } })
@@ -323,7 +363,8 @@ test('update checks read only the verified official feed for the host platform',
   assert.equal(updateFeed('darwin', 'arm64'), 'https://download.deepseek.com/dsh-desk/feeds/mac-arm64/stable-mac.yml')
   assert.equal(updateFeed('darwin', 'x64'), 'https://download.deepseek.com/dsh-desk/feeds/mac-x64/stable-mac.yml')
   assert.equal(updateFeed('win32', 'x64'), 'https://download.deepseek.com/dsh-desk/feeds/win-x64/stable.yml')
-  for (const [platform, arch] of [['win32', 'arm64'], ['win32', 'ia32'], ['linux', 'x64']]) {
+  assert.equal(updateFeed('linux', 'x64'), 'https://download.deepseek.com/dsh-desk/feeds/linux-x64/stable-linux.yml')
+  for (const [platform, arch] of [['win32', 'arm64'], ['win32', 'ia32'], ['linux', 'arm64'], ['freebsd', 'x64']]) {
     assert.equal(updateFeed(platform, arch), null, `${platform}/${arch}`)
   }
   const calls = []
@@ -332,7 +373,7 @@ test('update checks read only the verified official feed for the host platform',
   assert.deepEqual([windows.latest, windows.newer], ['0.5.0', true])
   assert.deepEqual(calls, ['https://download.deepseek.com/dsh-desk/feeds/win-x64/stable.yml'])
   calls.length = 0
-  for (const [platform, arch] of [['win32', 'arm64'], ['win32', 'ia32'], ['linux', 'x64']]) {
+  for (const [platform, arch] of [['win32', 'arm64'], ['win32', 'ia32'], ['linux', 'arm64']]) {
     const none = await createVersionCheck('0.4.0-rc.2', download, platform, arch)()
     assert.deepEqual([none.latest, none.newer], [null, false], `${platform}/${arch}`)
   }

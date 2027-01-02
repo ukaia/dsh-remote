@@ -10,7 +10,7 @@ import { WebSocketServer, type WebSocket } from 'ws'
 import { createDirectory, listDirectories, readInstructions, saveInstructions } from './directories.ts'
 import { createVersionCheck } from './dsh.ts'
 import { HostError, type HostGateway } from './host.ts'
-import { computerNoun } from './platform.ts'
+import { computerNoun, localNames, phoneAddresses } from './platform.ts'
 import { CostEstimates } from './cost.ts'
 import { dshPrices, PriceBook, type PriceSource } from './prices.ts'
 import { ProviderAccounts } from './provider-account.ts'
@@ -74,7 +74,7 @@ export class BridgeServer {
   private invitation: Invitation | undefined
   private listenError: string | undefined
   private readonly platform: NodeJS.Platform
-  private names = { computer: hostname().replace(/\.local$/, ''), local: hostname() }
+  private names = { computer: hostname().replace(/\.local$/, ''), local: localNames(hostname()) }
   private closed = false
   private readonly dshVersion = createVersionCheck()
   private readonly waiting = new Map<string, Waiting>()
@@ -392,17 +392,7 @@ export class BridgeServer {
   /** Every address a phone might reach. The app tries them all at once and keeps the first that answers. */
   private addresses(): string[] {
     if (!['0.0.0.0', '::'].includes(this.options.host)) return [this.options.host]
-    const lan: string[] = []
-    const tunnel: string[] = []
-    for (const entries of Object.values(networkInterfaces())) {
-      for (const { address, family, internal } of entries ?? []) {
-        if (internal || family !== 'IPv4' || address.startsWith('169.254.')) continue
-        const [a, b] = address.split('.').map(Number) as [number, number]
-        if (a === 100 && b >= 64 && b < 128) tunnel.push(address)
-        else lan.push(address)
-      }
-    }
-    return [...lan, ...tunnel, this.names.local].slice(0, 8)
+    return phoneAddresses(networkInterfaces(), this.names.local)
   }
 
   private async readNames(): Promise<void> {
@@ -410,7 +400,7 @@ export class BridgeServer {
     const read = async (key: string): Promise<string> =>
       (await promisify(execFile)('/usr/sbin/scutil', ['--get', key])).stdout.trim()
     try {
-      this.names = { computer: await read('ComputerName'), local: `${await read('LocalHostName')}.local` }
+      this.names = { computer: await read('ComputerName'), local: [`${await read('LocalHostName')}.local`] }
     } catch {
       // The generic hostname set at construction still works.
     }

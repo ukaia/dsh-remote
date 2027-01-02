@@ -163,8 +163,12 @@ export class BridgeStore {
     const temporary = `${target}.${process.pid}.tmp`
     // NTFS ignores POSIX modes; new files inherit the folder ACL set in the constructor.
     writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 })
-    if (process.platform === 'win32' && existsSync(target)) replaceWindowsFile(temporary, target)
-    else renameSync(temporary, target)
+    try {
+      renameSync(temporary, target)
+    } catch (error) {
+      if (process.platform !== 'win32' || !existsSync(target)) throw error
+      replaceWindowsFile(temporary, target)
+    }
   }
 }
 
@@ -201,7 +205,10 @@ function restrictWindowsAcl(directory: string): void {
   }
 }
 
-/** Windows can refuse rename over an existing file; Replace keeps the update atomic. */
+/**
+ * Windows refuses to rename over a file another program has open; Replace keeps the update atomic.
+ * It starts PowerShell, which holds DSH up for about 0.2 s, so it is only the second choice.
+ */
 function replaceWindowsFile(source: string, target: string): void {
   const backup = `${target}.${process.pid}.bak`
   const powershell = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')

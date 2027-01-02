@@ -18,12 +18,13 @@ export interface DshVersion {
 
 /**
  * The official DeepSeek update feed for this platform and architecture, or null when none is
- * verified. Windows x64 publishes a feed; win-arm64 and win-ia32 publish nothing, so they must
- * not read the Mac feed. (Verified against download.deepseek.com on 2027-01-01.)
+ * verified. Windows and Linux publish one for x64 only, so their other architectures must not
+ * read another platform's feed. (Verified against download.deepseek.com on 2027-01-01.)
  */
 export function updateFeed(platform: NodeJS.Platform = process.platform, arch: string = process.arch): string | null {
   if (platform === 'darwin') return `https://download.deepseek.com/dsh-desk/feeds/mac-${arch === 'x64' ? 'x64' : 'arm64'}/stable-mac.yml`
   if (platform === 'win32' && arch === 'x64') return 'https://download.deepseek.com/dsh-desk/feeds/win-x64/stable.yml'
+  if (platform === 'linux' && arch === 'x64') return 'https://download.deepseek.com/dsh-desk/feeds/linux-x64/stable-linux.yml'
   return null
 }
 

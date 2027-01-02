@@ -1,6 +1,6 @@
 # DSH Remote
 
-Control DeepSeek Harness (DSH) on your Mac or Windows PC from an iPhone or iPad.
+Control DeepSeek Harness (DSH) on your Mac, Windows PC or Linux computer from an iPhone or iPad.
 
 There are two parts: **DSH Remote**, a native iOS app, and
 **dsh-remote-bridge**, a DSH plug-in it connects to. They talk directly to each
@@ -42,7 +42,7 @@ The pictures show made-up projects.
 
 ## Install
 
-### 1. The plug-in, on your Mac or Windows PC
+### 1. The plug-in, on your Mac, Windows PC or Linux computer
 
 Download `dsh-remote-bridge-1.5.0.tgz` from the latest release, then:
 
@@ -53,7 +53,29 @@ dsh plugin --profile desktop add ./dsh-remote-bridge-1.5.0.tgz
 DSH picks it up while running. If **Settings > iPhone Remote** does not appear,
 restart DSH. When you update the plug-in, restart DSH afterwards. If macOS asks
 whether DSH may accept incoming connections, allow it. On Windows, if Windows
-Defender Firewall asks, allow DSH on **private networks only**.
+Defender Firewall asks, allow DSH on **private networks only**. If your Linux computer
+has a firewall, allow TCP port 7878 from your own network.
+
+#### On a Linux server without a screen
+
+Use DSH's web version, which needs Node 24.22.3 or later, and the `web` profile:
+
+```sh
+npm install -g @deepseek-ai/dsh pnpm
+dsh plugin --profile web add ./dsh-remote-bridge-1.5.0.tgz
+dsh web --no-open --port 13900
+```
+
+To see the pairing code, open a tunnel from a computer with a browser, then open the
+address that `dsh web` printed:
+
+```sh
+ssh -L 13900:127.0.0.1:13900 you@your-server
+```
+
+After pairing, the phone connects to port 7878 directly and needs no tunnel. In Docker, use
+`--network host`, so that the plug-in sees the server's own addresses, and keep `DSH_HOME`
+on a volume, or the pairing is lost with the container.
 
 ### 2. The app, on your iPhone or iPad
 
@@ -116,7 +138,7 @@ for the newest version number for its platform when one is available.
 
 ## Building
 
-Plug-in, on macOS or Windows with Node 22.19 or later:
+Plug-in, on macOS, Windows or Linux with Node 22.19 or later:
 
 ```sh
 cd plugin

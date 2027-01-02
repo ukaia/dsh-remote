@@ -6,6 +6,11 @@ import { HostError } from './host.ts'
 
 const LIMIT = 1_000
 const WINDOWS_RESERVED = /^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]|CONIN\$|CONOUT\$)(?:\.|$)/i
+/** Links Windows keeps for old programs. They are hidden, and opening one is refused. */
+const WINDOWS_OLD_LINKS = new Set([
+  'application data', 'cookies', 'documents and settings', 'local settings', 'my documents', 'nethood', 'printhood', 'recent', 'sendto', 'start menu', 'templates',
+])
+const WINDOWS_HIDDEN = new Set(['$recycle.bin', 'appdata', 'system volume information'])
 
 /** `node:path`'s platform rules, pickable so Windows paths are testable on any host. */
 function pathRules(platform: NodeJS.Platform): typeof win32 {
@@ -18,7 +23,7 @@ export async function listDirectories(requested: unknown): Promise<object> {
     const resolved = await realpath(path)
     const names: string[] = []
     for (const entry of await readdir(resolved, { withFileTypes: true })) {
-      if (entry.name.startsWith('.')) continue
+      if (isHiddenFolder(entry.name, entry.isSymbolicLink())) continue
       if (entry.isDirectory()) names.push(entry.name)
       else if (entry.isSymbolicLink() && await stat(join(resolved, entry.name)).then(info => info.isDirectory(), () => false)) names.push(entry.name)
     }
@@ -31,6 +36,14 @@ export async function listDirectories(requested: unknown): Promise<object> {
   } catch (error) {
     throw failure(error, path)
   }
+}
+
+/** What the computer's own file browser hides. Node cannot read the Windows attribute, so these go by name. */
+export function isHiddenFolder(name: string, isLink: boolean, platform: NodeJS.Platform = process.platform): boolean {
+  if (name.startsWith('.')) return true
+  if (platform !== 'win32') return false
+  const lower = name.toLowerCase()
+  return WINDOWS_HIDDEN.has(lower) || (isLink && WINDOWS_OLD_LINKS.has(lower))
 }
 
 /** The display name and parent of a resolved folder, including Windows drive and UNC roots. */

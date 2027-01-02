@@ -38,7 +38,7 @@ dsh-remote-bridge/1
 The client has 10 seconds and 16 KB to sign in.
 
 `ready.info` carries the host name, plug-in version, Node platform (`darwin`,
-`win32`, or another supported host), listener port, and candidate addresses.
+`win32` or `linux`), listener port, and candidate addresses.
 Paths returned by the bridge's folder and instruction endpoints are absolute
 paths in the host's native format; an iOS client must not parse them as local
 iOS paths.
