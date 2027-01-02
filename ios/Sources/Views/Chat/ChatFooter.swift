@@ -423,7 +423,20 @@ private struct ModelPicker: View {
                 }
             }
             .listCanvas()
-            .overlay { if session.modelGroups.isEmpty { ContentUnavailableView("No models", systemImage: "cpu", description: Text("Add a provider key in Settings.")) } }
+            .overlay {
+                if session.modelGroups.isEmpty {
+                    switch session.modelCatalogState {
+                    case .loading: ProgressView()
+                    case .failed:
+                        ContentUnavailableView {
+                            Label("Couldn't load models", systemImage: "exclamationmark.triangle")
+                        } actions: {
+                            Button("Try Again") { session.retryModels() }
+                        }
+                    case .loaded: ContentUnavailableView("No models", systemImage: "cpu", description: Text("Add a provider key in Settings."))
+                    }
+                }
+            }
             .searchable(text: $query, prompt: "Search models")
             .navigationTitle("Model").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", systemImage: "checkmark") { dismiss() } } }

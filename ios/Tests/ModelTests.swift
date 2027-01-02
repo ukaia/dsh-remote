@@ -197,6 +197,50 @@ Done.
         #expect(!groups.lists(ModelChoice(provider: "router", model: "b")))
         #expect(!groups.lists(ModelChoice(provider: "other", model: "a")))
     }
+
+    private let reply: JSON = ["groups": [["id": "ollama", "name": "Ollama Cloud", "models": [
+        ["id": "glm-5.4", "name": "glm-5.4", "reasoning": ["efforts": [["id": "low", "name": "Low"], ["id": "high", "name": "High"]]]],
+        ["id": "hy4", "name": "hy4"],
+    ]]]]
+
+    @MainActor private func makeSession() -> MacSession {
+        MacSession(
+            mac: SavedMac(id: "pc", name: "PC", port: 7878, hosts: [], fingerprint: "", deviceID: "device", key: Data()),
+            onChange: { _ in }
+        )
+    }
+
+    /// Without a second try, no model or reasoning level can be chosen until the app reconnects.
+    @MainActor @Test func aFailedRequestIsRetriedAndBringsTheModelsAndTheirLevels() async {
+        let session = makeSession()
+        let reply = reply
+        var attempts = 0
+
+        await session.loadModels(request: {
+            attempts += 1
+            if attempts == 1 { throw BridgeError.closed }
+            return reply
+        }, retryDelay: 0)
+
+        #expect(attempts == 2)
+        #expect(session.modelCatalogState == .loaded)
+        #expect(session.modelGroups.first?.models.map { $0.efforts.map(\.id) } == [["low", "high"], []])
+    }
+
+    @MainActor @Test func aFailedRefreshKeepsTheLastGoodList() async {
+        let session = makeSession()
+        let reply = reply
+        await session.loadModels(request: { reply })
+        var attempted = false
+
+        await session.loadModels(request: {
+            attempted = true
+            throw BridgeError.closed
+        }, isCurrent: { !attempted }, retryDelay: 0)
+
+        #expect(session.modelCatalogState == .failed)
+        #expect(session.modelGroups.first?.models.map(\.id) == ["glm-5.4", "hy4"])
+    }
 }
 
 @Suite("Settings") struct SettingsTests {

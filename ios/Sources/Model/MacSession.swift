@@ -114,7 +114,7 @@ final class MacSession: Identifiable {
         case unpaired(String)
     }
 
-    enum PermissionCatalogState: Equatable {
+    enum CatalogState: Equatable {
         case loading, loaded, failed
     }
 
@@ -138,11 +138,12 @@ final class MacSession: Identifiable {
     private(set) var joiners: [Joiner] = []
 
     private(set) var modelGroups: [ModelGroup] = []
+    private(set) var modelCatalogState: CatalogState = .loading
     private(set) var defaultModel: ModelChoice?
     private(set) var permissionOptions: [NamedOption] = []
     private(set) var defaultPermission: String?
     private(set) var defaultPermissionOptions: [NamedOption] = []
-    private(set) var permissionCatalogState: PermissionCatalogState = .loading
+    private(set) var permissionCatalogState: CatalogState = .loading
     private(set) var agentPresets: [NamedOption] = []
     private(set) var defaultPreset: String?
     /// Goes up when plug-ins change on the Mac, so open screens reload.
@@ -161,6 +162,7 @@ final class MacSession: Identifiable {
     @ObservationIgnored private var arranging = false
     @ObservationIgnored private(set) var listReceived = false
     @ObservationIgnored private var permissionAttempt = 0
+    @ObservationIgnored private var modelAttempt = 0
     @ObservationIgnored private let onChange: (SavedMac) -> Void
     /// Run each time the connection comes up.
     @ObservationIgnored var onOnline: (MacSession) -> Void = { _ in }
@@ -186,6 +188,7 @@ final class MacSession: Identifiable {
         loop?.cancel()
         loop = nil
         permissionAttempt += 1
+        modelAttempt += 1
         clientID = ""
         hasCurrentRequests = false
         requests.removeAll()
@@ -313,16 +316,36 @@ final class MacSession: Identifiable {
     }
 
     func loadCatalogs(_ link: BridgeConnection) async {
-        async let models = link.call("models/catalog")
-        async let presets = link.call("agentPresets/list")
-        if let models = try? await models { receive(models: models) }
-        if let presets = try? await presets {
+        // Side by side, so one that keeps failing does not hold up the others.
+        async let models: Void = loadModels(on: link)
+        async let permissions: Void = loadPermissions(on: link)
+        if let presets = try? await link.call("agentPresets/list") {
             agentPresets = presets.presets.array.compactMap { item in
                 item.id.string.map { NamedOption(id: $0, name: item.name.localized ?? $0.localizedCapitalized) }
             }
             defaultPreset = presets.presets.array.first { $0.isDefault.bool == true }?.id.string
         }
-        await loadPermissions(on: link)
+        _ = await (models, permissions)
+    }
+
+    func retryModels() {
+        guard let connection else { return }
+        Task { await loadModels(on: connection) }
+    }
+
+    private func loadModels(on link: BridgeConnection) async {
+        await loadModels(
+            request: { try await link.call("models/catalog") },
+            isCurrent: { [weak self] in self?.connection === link }
+        )
+    }
+
+    func loadModels(
+        request: @escaping () async throws -> JSON,
+        isCurrent: @escaping () -> Bool = { true },
+        retryDelay: Double = 1
+    ) async {
+        await keepLoading(\.modelCatalogState, attempts: \.modelAttempt, request: request, isCurrent: isCurrent, retryDelay: retryDelay) { receive(models: $0) }
     }
 
     func retryPermissions() {
@@ -337,34 +360,47 @@ final class MacSession: Identifiable {
         )
     }
 
-    /// A reconnect or explicit retry supersedes older attempts. A failed refresh
-    /// leaves the last good choices in place; retries back off instead of hammering DSH.
     func loadPermissions(
         request: @escaping () async throws -> JSON,
         isCurrent: @escaping () -> Bool = { true },
         retryDelay: Double = 1
     ) async {
-        permissionAttempt += 1
-        let attempt = permissionAttempt
-        permissionCatalogState = .loading
+        await keepLoading(\.permissionCatalogState, attempts: \.permissionAttempt, request: request, isCurrent: isCurrent, retryDelay: retryDelay) { permissions in
+            let options = permissions.options.array.compactMap(Self.option)
+            permissionOptions = options
+            // Auto is valid for one chat, not as a future-chat default. Older
+            // DSH replies without defaultOptions still get the same restriction.
+            defaultPermissionOptions = permissions.defaultOptions.isNull
+                ? options.filter { $0.id != "auto" }
+                : permissions.defaultOptions.array.compactMap(Self.option)
+            defaultPermission = permissions.defaultPreset.string
+        }
+    }
+
+    /// A reconnect or explicit retry supersedes older attempts. A failed refresh
+    /// leaves the last good choices in place; retries back off instead of hammering DSH.
+    private func keepLoading(
+        _ state: ReferenceWritableKeyPath<MacSession, CatalogState>,
+        attempts: ReferenceWritableKeyPath<MacSession, Int>,
+        request: () async throws -> JSON,
+        isCurrent: () -> Bool,
+        retryDelay: Double,
+        receive: (JSON) -> Void
+    ) async {
+        self[keyPath: attempts] += 1
+        let attempt = self[keyPath: attempts]
+        self[keyPath: state] = .loading
         var delay = retryDelay
-        while !Task.isCancelled, attempt == permissionAttempt, isCurrent() {
+        while !Task.isCancelled, attempt == self[keyPath: attempts], isCurrent() {
             do {
-                let permissions = try await request()
-                guard attempt == permissionAttempt, !Task.isCancelled, isCurrent() else { return }
-                let options = permissions.options.array.compactMap(Self.option)
-                permissionOptions = options
-                // Auto is valid for one chat, not as a future-chat default. Older
-                // DSH replies without defaultOptions still get the same restriction.
-                defaultPermissionOptions = permissions.defaultOptions.isNull
-                    ? options.filter { $0.id != "auto" }
-                    : permissions.defaultOptions.array.compactMap(Self.option)
-                defaultPermission = permissions.defaultPreset.string
-                permissionCatalogState = .loaded
+                let reply = try await request()
+                guard attempt == self[keyPath: attempts], !Task.isCancelled, isCurrent() else { return }
+                receive(reply)
+                self[keyPath: state] = .loaded
                 return
             } catch {
-                guard attempt == permissionAttempt, !Task.isCancelled else { return }
-                permissionCatalogState = .failed
+                guard attempt == self[keyPath: attempts], !Task.isCancelled else { return }
+                self[keyPath: state] = .failed
                 guard isCurrent() else { return }
             }
             try? await Task.sleep(for: .seconds(delay))
