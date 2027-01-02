@@ -44,10 +44,10 @@ The pictures show made-up projects.
 
 ### 1. The plug-in, on your Mac, Windows PC or Linux computer
 
-Download `dsh-remote-bridge-1.6.0.tgz` from the latest release, then:
+Download `dsh-remote-bridge-1.7.0.tgz` from the [releases page](https://github.com/ukaia/dsh-remote/releases), then:
 
 ```sh
-dsh plugin --profile desktop add ./dsh-remote-bridge-1.6.0.tgz
+dsh plugin --profile desktop add ./dsh-remote-bridge-1.7.0.tgz
 ```
 
 DSH picks it up while running. If **Settings > iPhone Remote** does not appear,
@@ -62,7 +62,7 @@ Use DSH's web version, which needs Node 24.22.3 or later, and the `web` profile:
 
 ```sh
 npm install -g @deepseek-ai/dsh pnpm
-dsh plugin --profile web add ./dsh-remote-bridge-1.5.0.tgz
+dsh plugin --profile web add ./dsh-remote-bridge-1.7.0.tgz
 dsh web --no-open --port 13900
 ```
 
