@@ -37,15 +37,20 @@ struct TwoColumns<Selection: Hashable, Sidebar: View, Detail: View>: View {
     @State private var size = CGSize.zero
     @State private var fit = ColumnFit()
     @State private var steppedAside = false
+    /// Something on the page is being typed in.
+    @FocusState private var isTypingOnPage: Bool
     @Environment(\.horizontalSizeClass) private var width
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
-        NavigationSplitView(columnVisibility: $visibility, preferredCompactColumn: $column) { sidebar } detail: { detail }
+        NavigationSplitView(columnVisibility: $visibility, preferredCompactColumn: $column) { sidebar } detail: { detail.focused($isTypingOnPage) }
             .navigationSplitViewStyle(.balanced)
             .environment(\.isSplit, width == .regular)
             .readsVerticalBar(isCompact: width == .compact)
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0; measure() }
+            // Without the keyboard, which would make an upright screen look like one on its side.
+            .background {
+                Color.clear.onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0; measure() }.ignoresSafeArea(.keyboard)
+            }
             // Turned or opened while away.
             .onChange(of: phase) { measure() }
             .onChange(of: selection, initial: true) {
@@ -72,6 +77,8 @@ struct TwoColumns<Selection: Hashable, Sidebar: View, Detail: View>: View {
             // Do not squeeze the page between the list and an inspector that no longer fits.
             .onChange(of: visibility) {
                 if needsRoom, !fit.fitsThree, visibility != .detailOnly { needsRoom = false }
+                // The page's keyboard would lie over the buttons at the bottom of the list.
+                if fit.coversPage, visibility != .detailOnly { isTypingOnPage = false }
             }
     }
 

@@ -58,20 +58,23 @@ export async function gatewayCall(gateway: AccountGateway, endpoint: string, arg
 }
 
 /**
- * GET one fixed HTTPS account endpoint with a bearer key and parse its JSON body
- * within the byte bound. Non-2xx bodies are discarded unread: they never reach a
- * problem string, the phone, or a log.
+ * Call one account endpoint with a bearer key and parse its JSON body within the byte
+ * bound: GET, or POST when there is a `body`. Non-2xx bodies are discarded unread: they
+ * never reach a problem string, the phone, or a log. `onHeaders` sees every reply's
+ * headers, a refusal's too.
  */
 export async function requestJson(
   fetchImpl: typeof fetch, url: string, apiKey: string, timeoutMs: number, now: () => number,
+  { body, onHeaders }: { readonly body?: object; readonly onHeaders?: (headers: Headers) => void } = {},
 ): Promise<unknown> {
   try {
     return await withDeadline(timeoutMs, async (signal) => {
       let response: Response
       try {
         response = await fetchImpl(url, {
-          method: 'GET',
-          headers: { Authorization: `Bearer ${apiKey}` },
+          method: body === undefined ? 'GET' : 'POST',
+          headers: { Authorization: `Bearer ${apiKey}`, ...(body !== undefined && { 'Content-Type': 'application/json' }) },
+          ...(body !== undefined && { body: JSON.stringify(body) }),
           signal,
           redirect: 'error',
         })
@@ -80,6 +83,7 @@ export async function requestJson(
         throw new ProviderAccountFailure('network')
       }
       if (typeof response?.status !== 'number') throw new ProviderAccountFailure('malformed')
+      onHeaders?.(response.headers)
       const ok = typeof response.ok === 'boolean' ? response.ok : response.status >= 200 && response.status < 300
       if (!ok) {
         await discardBody(response)
@@ -179,4 +183,29 @@ function retryAfterSeconds(header: string | null, now: number): number {
     if (Number.isFinite(date)) return Math.min(Math.max(0, Math.ceil((date - now) / 1_000)), MAX_RETRY_SECONDS)
   }
   return DEFAULT_RETRY_SECONDS
+}
+
+export function rateLimitProblem(service: string, seconds: number): string {
+  return `${service} is rate limiting requests (HTTP 429). Try again in ${seconds} ${seconds === 1 ? 'second' : 'seconds'}.`
+}
+
+/** Translate one classified failure of an account service into a safe, concise sentence. */
+export function accountProblem(service: string, failure: ProviderAccountFailure): string {
+  switch (failure.kind) {
+    case 'rate-limit': {
+      const seconds = Math.max(0, Math.ceil(failure.options.retryAfterSeconds ?? DEFAULT_RETRY_SECONDS))
+      return seconds > 0 ? rateLimitProblem(service, seconds) : `${service} is rate limiting requests (HTTP 429). Try again shortly.`
+    }
+    case 'http': {
+      const status = failure.options.status ?? 0
+      if (status === 401) return `${service} rejected the API key (HTTP 401). Check the key in Models and Keys.`
+      if (status === 403) return `${service} refused access to this account (HTTP 403).`
+      if (status === 503) return `${service} is temporarily unavailable (HTTP 503). Try again later.`
+      return `${service} returned HTTP ${status}.`
+    }
+    case 'malformed': return `${service} returned an unexpected response.`
+    case 'oversized': return `${service} returned an unexpectedly large response.`
+    case 'timeout': return `${service} did not respond in time.`
+    case 'network': return `Could not reach ${service}.`
+  }
 }

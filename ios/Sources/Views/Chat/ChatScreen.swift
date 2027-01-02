@@ -395,9 +395,12 @@ private struct ChatToolbar: ToolbarContent {
     @State private var sheet: ChatSheet?
     @State private var isRenaming = false
     @State private var title = ""
+    @Environment(\.hasVerticalBar) private var hasVerticalBar
 
     var body: some ToolbarContent {
         ToolbarItemGroup(placement: .topBarTrailing) {
+            // The same spot as in the strip beside the list. A bar above the chat has no room for it.
+            if hasVerticalBar, chat.chatID != nil { RecentChatsButton() }
             if chat.chatID != nil {
                 Button { sheet = .usage } label: { Label { Text("Usage") } icon: { ToolbarImage.usage(chat.summary?.contextUse) } }
                     .accessibilityValue(chat.summary?.contextUse.map { Text("\($0, format: .percent.precision(.fractionLength(0))) of context used") } ?? Text(verbatim: ""))

@@ -36,6 +36,7 @@ final class Router {
     var startedChatID: String?
     /// What the sidebar marks as open.
     var openPlace: Place? { startedChatID.map(Place.chat(id:)) ?? place }
+    var openChatID: String? { if case .chat(.chat(let id)) = openPlace { id } else { nil } }
     /// How far into Projects the list is.
     var sidePath: [SidePage] = []
     /// The project whose settings are open.

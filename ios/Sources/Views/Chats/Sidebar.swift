@@ -72,6 +72,8 @@ private struct ChatList: View {
             ToolbarItem(placement: .bottomBar) {
                 Button("Settings", systemImage: "gearshape") { router.isShowingSettings = true }
             }
+            // Otherwise the bar draws both in one shape. The side strip spaces its groups itself.
+            if !hasVerticalBar { ToolbarSpacer(.fixed, placement: .bottomBar) }
             DefaultToolbarItem(kind: .search, placement: .bottomBar)
             ToolbarItem(placement: .bottomBar) { NewChatButton(selection: $selection) }
         }

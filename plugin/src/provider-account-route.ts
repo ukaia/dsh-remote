@@ -22,12 +22,14 @@ export type ProviderTarget =
   | { readonly kind: 'ollama-cloud'; readonly name: string; readonly capabilities: ProviderCapabilities; readonly apiKeyEnv: string }
   | { readonly kind: 'ollama-local'; readonly name: string; readonly capabilities: ProviderCapabilities }
   | { readonly kind: 'ollama-route-unavailable'; readonly name: string; readonly capabilities: ProviderCapabilities }
+  | { readonly kind: 'nine-router'; readonly name: string; readonly capabilities: ProviderCapabilities; readonly baseURL?: string; readonly apiKeyEnv: string }
   | { readonly kind: 'unknown'; readonly name: string; readonly capabilities: ProviderCapabilities }
 
 export const CAPABILITIES = {
   tokenUsageOnly: { tokenUsage: true, balance: false, history: false },
   deepseek: { tokenUsage: true, balance: true, history: false },
   ollamaCloud: { tokenUsage: true, balance: true, history: true },
+  nineRouter: { tokenUsage: true, balance: true, history: false },
 } as const satisfies Record<string, ProviderCapabilities>
 
 /**
@@ -100,6 +102,13 @@ export function classifyProvider(provider: string, route: RouteInfo): ProviderTa
       name: route.displayName ?? 'Ollama Cloud',
       capabilities: CAPABILITIES.ollamaCloud,
       apiKeyEnv: route.apiKeyEnv ?? 'OLLAMA_API_KEY',
+    }
+  }
+  // 9Router runs wherever it was installed, so only the id its own DSH setup uses tells it apart.
+  if (id === 'nine-router') {
+    return {
+      kind: 'nine-router', name: route.displayName ?? '9Router', capabilities: CAPABILITIES.nineRouter,
+      ...optional('baseURL', baseURL), apiKeyEnv: route.apiKeyEnv ?? 'NINE_ROUTER_API_KEY',
     }
   }
   return { kind: 'unknown', name: route.displayName ?? provider, capabilities: CAPABILITIES.tokenUsageOnly }

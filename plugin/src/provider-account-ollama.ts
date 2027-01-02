@@ -1,6 +1,6 @@
 /** Ollama Cloud balance and usage payloads, mapped to the account wire schema. */
 import { computerNoun } from './platform.ts'
-import { DEFAULT_RETRY_SECONDS } from './provider-account-http.ts'
+import { accountProblem } from './provider-account-http.ts'
 import {
   ProviderAccountFailure, type BalanceEntry, type BalanceLimit, type Mutable,
   type ProviderAccountRange, type ProviderBalance, type ProviderUsage, type UsageCost, type UsageModel,
@@ -22,30 +22,7 @@ export function ollamaUsageURL(range: ProviderAccountRange): string {
   return url.href
 }
 
-export function rateLimitProblem(seconds: number): string {
-  return `Ollama Cloud is rate limiting requests (HTTP 429). Try again in ${seconds} ${seconds === 1 ? 'second' : 'seconds'}.`
-}
-
-/** Translate one classified Ollama Cloud failure into a safe, concise sentence. */
-export function ollamaProblem(failure: ProviderAccountFailure): string {
-  switch (failure.kind) {
-    case 'rate-limit': {
-      const seconds = Math.max(0, Math.ceil(failure.options.retryAfterSeconds ?? DEFAULT_RETRY_SECONDS))
-      return seconds > 0 ? rateLimitProblem(seconds) : 'Ollama Cloud is rate limiting requests (HTTP 429). Try again shortly.'
-    }
-    case 'http': {
-      const status = failure.options.status ?? 0
-      if (status === 401) return 'Ollama Cloud rejected the API key (HTTP 401). Check the key in Models and Keys.'
-      if (status === 403) return 'Ollama Cloud refused access to this account (HTTP 403).'
-      if (status === 503) return 'Ollama Cloud is temporarily unavailable (HTTP 503). Try again later.'
-      return `Ollama Cloud returned HTTP ${status}.`
-    }
-    case 'malformed': return 'Ollama Cloud returned an unexpected response.'
-    case 'oversized': return 'Ollama Cloud returned an unexpectedly large response.'
-    case 'timeout': return 'Ollama Cloud did not respond in time.'
-    case 'network': return 'Could not reach Ollama Cloud.'
-  }
-}
+export const ollamaProblem = (failure: ProviderAccountFailure): string => accountProblem('Ollama Cloud', failure)
 
 /**
  * Normalize Ollama Cloud's current (included/purchased) or legacy (session/weekly)

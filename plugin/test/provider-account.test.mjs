@@ -145,6 +145,7 @@ function scriptedFetch(handler) {
       method: init?.method,
       headers: new Headers(init?.headers),
       signal: init?.signal,
+      body: init?.body,
     }
     calls.push(entry)
     return handler(entry, calls.length)
@@ -992,6 +993,99 @@ test('DeepSeek ready with no wallets has empty entries; malformed provider input
   await assert.rejects(accounts.get({ provider: 'deepseek-official', range: '1y' }), error => error.failure?.code === 'bridge/invalid')
   await assert.rejects(accounts.get({ provider: 'deepseek-official', range: 7 }), error => error.failure?.code === 'bridge/invalid')
   await assert.rejects(accounts.get({ provider: 'deepseek-official', refresh: 'yes' }), error => error.failure?.code === 'bridge/invalid')
+})
+
+const NINE_ROUTER = ollamaRoute({
+  provider: 'nine-router', displayName: '9Router', baseURL: 'https://9router.example.com/v1', apiKeyEnv: 'NINE_ROUTER_API_KEY',
+})
+const NINE_ROUTER_MODELS = { data: [{ id: 'ollama/hy4' }, { id: 'cc/claude-opus-5-6' }, { id: 'cc/claude-haiku-5-5' }, { id: 'cc/claude-haiku-4-5' }] }
+const CLAUDE_LIMITS = {
+  'anthropic-ratelimit-unified-5h-utilization': '0.11', 'anthropic-ratelimit-unified-5h-reset': '1800010800',
+  'anthropic-ratelimit-unified-7d-utilization': '0.035', 'anthropic-ratelimit-unified-7d-reset': '1800600000',
+}
+
+/** 9Router answering its model list, and `reply()` for the message that carries the limits. */
+const nineRouter = (reply, models = NINE_ROUTER_MODELS) => scriptedFetch(({ url }) => url.endsWith('/models') ? json(models) : reply())
+
+test('9Router shows the Claude limits that come with a one-token message, and asks again only after five minutes', async () => {
+  const tick = clock()
+  const creds = credentialService('sk-9router-secret')
+  const network = nineRouter(() => json({ choices: [] }, 200, CLAUDE_LIMITS))
+  const { accounts } = accountsFor({ ...NINE_ROUTER, credentials: creds, fetch: network.fetch, clock: tick })
+  assert.deepEqual(await accounts.get({ provider: 'nine-router' }), {
+    provider: 'nine-router', name: '9Router', status: 'ready', checkedAt: NOW,
+    capabilities: { tokenUsage: true, balance: true, history: false },
+    balance: {
+      limits: [
+        { id: 'session', label: 'Claude session', remainingPercent: 89, resetsAt: '2027-01-15T11:00:00.000Z' },
+        { id: 'weekly', label: 'Claude weekly', remainingPercent: 96.5, resetsAt: '2027-01-22T06:40:00.000Z' },
+      ],
+    },
+  })
+  assert.deepEqual(network.calls.map(call => `${call.method} ${call.url}`), [
+    'GET https://9router.example.com/v1/models', 'POST https://9router.example.com/v1/chat/completions',
+  ])
+  assert.ok(network.calls.every(call => call.headers.get('authorization') === 'Bearer sk-9router-secret'))
+  const message = JSON.parse(network.calls[1].body)
+  assert.equal(message.model, 'cc/claude-haiku-5-5')
+  assert.equal(message.max_tokens, 1)
+  assert.deepEqual(creds.refs, ['NINE_ROUTER_API_KEY'])
+
+  // Each check spends a little of the allowance it reports, so only Refresh asks sooner.
+  tick.state.now += 299_000
+  await accounts.get({ provider: 'nine-router' })
+  assert.equal(network.calls.length, 2)
+  await accounts.get({ provider: 'nine-router', refresh: true })
+  assert.equal(network.calls.length, 4)
+  tick.state.now += 300_001
+  await accounts.get({ provider: 'nine-router' })
+  assert.equal(network.calls.length, 6)
+})
+
+test('9Router keeps showing a used-up Claude limit until it resets', async () => {
+  const tick = clock()
+  // The first refusal passes Claude's headers on; after that 9Router refuses by itself, without them.
+  let limits = { ...CLAUDE_LIMITS, 'anthropic-ratelimit-unified-5h-utilization': '1.02' }
+  const network = nineRouter(() => json({ error: { message: 'raw-router-secret' } }, 503, { 'retry-after': '10800', ...limits }))
+  const { accounts } = accountsFor({ ...NINE_ROUTER, credentials: credentialService('sk-9r'), fetch: network.fetch, clock: tick })
+  const usedUp = await accounts.get({ provider: 'nine-router' })
+  assert.equal(usedUp.status, 'ready')
+  assert.deepEqual(usedUp.balance.limits.map(limit => limit.remainingPercent), [0, 96.5])
+
+  limits = {}
+  tick.state.now += 600_000
+  assert.deepEqual(await accounts.get({ provider: 'nine-router', refresh: true }), usedUp)
+
+  tick.state.now = NOW + 10_800_001
+  const afterReset = await accounts.get({ provider: 'nine-router', refresh: true })
+  assert.equal(afterReset.status, 'unavailable')
+  assert.equal(afterReset.problem, "9Router can't use your Claude account right now (HTTP 503). Try again later.")
+  assert.equal(JSON.stringify(afterReset).includes('raw-router-secret'), false)
+})
+
+test('9Router without a key, a Claude account, or readable limits says so', async () => {
+  const ask = async (network, credentials = credentialService('sk-9r')) => {
+    const { accounts } = accountsFor({ ...NINE_ROUTER, credentials, fetch: network.fetch })
+    const { status, problem, balance } = await accounts.get({ provider: 'nine-router' })
+    assert.equal(balance, undefined)
+    return [status, problem]
+  }
+  const healthy = nineRouter(() => json({}, 200, CLAUDE_LIMITS))
+  assert.deepEqual(await ask(healthy, credentialService(undefined)), ['unavailable', 'Add a 9Router API key in Models and Keys.'])
+  assert.equal(healthy.calls.length, 0)
+
+  const unlisted = accountsFor({ credentials: credentialService('sk-9r'), fetch: healthy.fetch })
+  assert.equal((await unlisted.accounts.get({ provider: 'nine-router' })).problem, 'Could not read Models and Keys from DSH.')
+  assert.equal(healthy.calls.length, 0)
+
+  const noClaude = nineRouter(() => json({}, 200, CLAUDE_LIMITS), { data: [{ id: 'ollama/hy4' }] })
+  assert.deepEqual(await ask(noClaude), ['unsupported', 'No Claude account is connected to 9Router.'])
+  assert.equal(noClaude.calls.length, 1)
+
+  assert.deepEqual(await ask(nineRouter(() => json({}, 401))), ['unavailable', '9Router rejected the API key (HTTP 401). Check the key in Models and Keys.'])
+  for (const headers of [{}, { 'anthropic-ratelimit-unified-5h-utilization': '' }, { 'anthropic-ratelimit-unified-5h-utilization': '-1' }]) {
+    assert.deepEqual(await ask(nineRouter(() => json({}, 200, headers))), ['unavailable', '9Router returned an unexpected response.'])
+  }
 })
 
 test('bridge/providerAccount serves DeepSeek, local Ollama, unknown routes, cloud Ollama, and rejects bad requests', async () => {
