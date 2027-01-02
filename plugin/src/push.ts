@@ -22,6 +22,10 @@ export interface ActivityAsk {
   /** The same opaque ID as the alert's and the forwarded request's. */
   readonly approval: string
   readonly tool: string
+  /** What would run or change, when the call that asks was seen. */
+  readonly what?: string
+  /** Why it asks. */
+  readonly why?: string
 }
 
 export interface ActivityEvent {
@@ -508,7 +512,7 @@ class ActivityHub {
           // A tile can appear in the middle of a turn, whose start the phone does not know.
           b: (target.tints === undefined ? undefined : this.chats.get(chat)?.began) ?? target.startedAt,
           ...(target.tint !== undefined && { p: target.tint }),
-          ...(state.ask !== undefined && { r: state.ask.approval, n: state.ask.tool.slice(0, 80) }),
+          ...(state.ask !== undefined && { r: state.ask.approval, n: state.ask.tool.slice(0, 80), w: state.ask.what, y: state.ask.why }),
           ...(state.seconds !== undefined && { d: state.seconds }),
         })
         const response = await post(new URL('/v1/activity', target.relay), {
@@ -666,15 +670,21 @@ interface EventLike {
   readonly data?: {
     readonly source?: { kind?: string }
     readonly reason?: { kind?: string }
-    readonly message?: { content?: { type?: string; text?: unknown }[] }
+    readonly message?: { content?: { type?: string; text?: unknown; id?: unknown; arguments?: unknown }[] }
   }
 }
 interface RequestLike {
   readonly agent?: { session?: SessionLike }
   readonly toolName?: string
+  readonly callId?: string
+  readonly reason?: string
+  readonly displayReason?: { readonly en?: string }
   readonly questions?: { question?: string }[]
   /** Copied by DSH into the remote approval request; assigned by the approval watcher. */
   dshRemoteApprovalId?: string
+  /** Copied in the same way, so the app shows the same words as the activity. */
+  dshRemoteApprovalWhat?: string
+  dshRemoteApprovalWhy?: string
 }
 
 /**
@@ -682,6 +692,34 @@ interface RequestLike {
  * so an answer can only reach the request it was given for. Whichever listener runs first assigns it.
  */
 const approvalID = (request: RequestLike): string => request.dshRemoteApprovalId ??= randomUUID()
+
+/** One line of at most `length` characters, so a whole state stays within what the relay carries. */
+function line(text: string, length: number): string {
+  const all = Array.from(text.replace(/[\s\p{Cc}]+/gu, ' ').trim())
+  return all.length > length ? `${all.slice(0, length - 1).join('')}…` : all.join('')
+}
+
+const GRANTS: Readonly<Record<string, string>> = { 'workspace-write': 'Edit project', 'danger-full-access': 'Full access' }
+
+/** What an approval is about, from the arguments of the tool call that asks for it. */
+function explain(request: RequestLike, args: string | undefined): Pick<ActivityAsk, 'what' | 'why'> {
+  let input: Record<string, unknown> = {}
+  try {
+    const parsed: unknown = JSON.parse(args ?? '{}')
+    if (typeof parsed === 'object' && parsed !== null) input = parsed as Record<string, unknown>
+  } catch { /* the reason still says something */ }
+  const { sandbox_permissions: grant, justification, description: _description, ...rest } = input
+  const texts = Object.values(rest).filter(value => typeof value === 'string')
+  const files = texts.flatMap(text => [...text.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)].map(match => match[1]))
+  const main = [rest.command, rest.file_path, rest.path, rest.url].find(value => typeof value === 'string' && value.trim() !== '')
+  const what = typeof main === 'string' ? main
+    : files.length > 0 ? files.join(', ')
+    : Object.entries(rest).filter(([, value]) => ['string', 'number', 'boolean'].includes(typeof value)).map(([key, value]) => `${key}: ${String(value)}`).join(', ')
+  const why = typeof justification === 'string' && justification.trim() !== ''
+    ? [GRANTS[String(grant)], justification].filter(Boolean).join(': ')
+    : request.displayReason?.en ?? request.reason ?? ''
+  return { ...(what.trim() !== '' && { what: line(what, 160) }), ...(why.trim() !== '' && { why: line(why, 200) }) }
+}
 
 /**
  * Watch DSH for moments worth an alert. Each listener passes on what it sees unchanged,
@@ -761,6 +799,8 @@ export function watchActivity(
   /** Host turn identity currently running for each session/parent chat. */
   const turns = new Map<string, number>()
   const began = new Map<string, number>()
+  /** The arguments of each session's latest tool calls. An approval names only the call it is for. */
+  const calls = new Map<string, Map<unknown, unknown>>()
   let chain: Promise<void> = Promise.resolve()
   const later = (task: () => Promise<void>): void => {
     chain = chain.then(task).catch(() => {})
@@ -835,13 +875,25 @@ export function watchActivity(
     settled(true)
     return result
   }
-  ctx.on('approval/request', (req: RequestLike, next: () => unknown) =>
-    request(req, next, { approval: approvalID(req), tool: req.toolName ?? 'tool' }), { prepend: true })
+  ctx.on('approval/request', (req: RequestLike, next: () => unknown) => {
+    const args = calls.get(String(req.agent?.session?.id))?.get(req.callId)
+    const { what, why } = explain(req, typeof args === 'string' ? args : undefined)
+    if (what !== undefined) req.dshRemoteApprovalWhat = what
+    if (why !== undefined) req.dshRemoteApprovalWhy = why
+    return request(req, next, {
+      approval: approvalID(req), tool: req.toolName ?? 'tool', ...(what !== undefined && { what }), ...(why !== undefined && { why }),
+    })
+  }, { prepend: true })
   ctx.on('user-questions/request', (req: RequestLike, next: () => unknown) => request(req, next), { prepend: true })
   ctx.on('session/event', (session: SessionLike, event: EventLike) => {
     const id = session.id
     if (typeof id !== 'string') return
+    if (event.type === 'assistant/message') {
+      const parts = event.data?.message?.content?.filter(part => part.type === 'tool-call') ?? []
+      if (parts.length > 0) calls.set(id, new Map(parts.map(part => [part.id, part.arguments])))
+    }
     if (event.type !== 'turn/start' && event.type !== 'turn/end') return
+    calls.delete(id)
     const starting = event.type === 'turn/start'
     if (starting) ended.delete(id)
     else ended.add(id)

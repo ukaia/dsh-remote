@@ -1,6 +1,7 @@
 @preconcurrency import ActivityKit
 import CryptoKit
 import Foundation
+import SwiftUI
 import Testing
 @testable import DSHRemote
 
@@ -92,8 +93,8 @@ import Testing
 }
 
 @Suite("Live Activity answers") struct LiveActivityAnswerTests {
-    private func waiting(_ approval: String?, tool: String? = "bash") -> ChatActivityPayload {
-        ChatActivityPayload(title: "Chat", status: .waiting, startedAt: 1, chat: "c", host: "h", approval: approval, tool: tool)
+    private func waiting(_ approval: String?, tool: String? = "bash", what: String? = nil, why: String? = nil) -> ChatActivityPayload {
+        ChatActivityPayload(title: "Chat", status: .waiting, startedAt: 1, chat: "c", host: "h", approval: approval, tool: tool, what: what, why: why)
     }
 
     @Test func buttonsNeedOneExactUnansweredRequest() throws {
@@ -112,13 +113,15 @@ import Testing
     }
 
     @Test func aTakenAnswerPutsTheTurnBackToWork() {
-        let next = waiting("one").answering("one", with: nil)
+        let next = waiting("one", what: "npm ci", why: "To test.").answering("one", with: nil)
         #expect(next == ChatActivityPayload(title: "Chat", status: .working, startedAt: 1, chat: "c", host: "h"))
     }
 
     @Test func readsWhatThePlugInSends() throws {
         let asked = #"{"t":"Chat","s":"waiting","b":1,"c":"c","h":"h","r":"one","n":"bash"}"#
         #expect(try JSONDecoder().decode(ChatActivityPayload.self, from: Data(asked.utf8)) == waiting("one"))
+        let explained = #"{"t":"Chat","s":"waiting","b":1,"c":"c","h":"h","r":"one","n":"bash","w":"npm ci","y":"To test."}"#
+        #expect(try JSONDecoder().decode(ChatActivityPayload.self, from: Data(explained.utf8)) == waiting("one", what: "npm ci", why: "To test."))
         let over = #"{"t":"Chat","s":"finished","b":1,"c":"c","h":"h","d":80}"#
         #expect(try JSONDecoder().decode(ChatActivityPayload.self, from: Data(over.utf8)).seconds == 80)
     }
@@ -211,7 +214,7 @@ struct LiveActivityFollowTests {
     }
 
     /// Chats "one" and "two" are each in a project, "loose" is in none. Later ones are newer.
-    private func receive(running: Set<String>, finished: Set<String> = [], asking: String? = nil) async {
+    private func receive(running: Set<String>, finished: Set<String> = [], asking: String? = nil, events: [JSON]? = nil) async {
         let ids = ["one", "two", "loose"]
         await session.loadPreview(
             workspace: ["type": "baseline", "value": ["items": .array(["one", "two"].map {
@@ -224,9 +227,16 @@ struct LiveActivityFollowTests {
             statuses: ["type": "baseline", "items": .array(ids.map {
                 ["sessionId": JSON($0), "completedTurn": JSON(finished.contains($0) ? 1 : 0), "readTurn": 0]
             })],
-            events: asking.map { [["type": "waterfall", "event": "approval/request", "eventId": "ask", "agentId": JSON($0), "request": ["toolName": "bash"]]] } ?? [],
+            events: events ?? asking.map { [request(from: $0)] } ?? [],
             status: .online
         )
+    }
+
+    private func request(from chat: String) -> JSON {
+        ["type": "waterfall", "event": "approval/request", "eventId": "ask", "agentId": JSON(chat), "request": [
+            "toolName": "bash", "reason": "audit text", "displayReason": ["en": "DSH says why."],
+            "dshRemoteApprovalId": "approval", "dshRemoteApprovalWhat": "npm ci", "dshRemoteApprovalWhy": "To test.",
+        ]]
     }
 
     private var tiles: [Activity<ChatActivityAttributes>] {
@@ -239,7 +249,7 @@ struct LiveActivityFollowTests {
 
     /// ActivityKit applies changes a moment later.
     private func eventually(_ condition: () -> Bool) async -> Bool {
-        for _ in 0..<60 {
+        for _ in 0..<100 {
             if condition() { return true }
             try? await Task.sleep(for: .milliseconds(50))
         }
@@ -313,5 +323,63 @@ struct LiveActivityFollowTests {
         #expect(shown(tile)?.status == .waiting)
         #expect(shown(tile)?.tool == "bash")
         await LiveActivities.shared.endAll(on: host)
+    }
+    @Test func theTileSaysWhatIsAskedAndWhy() async throws {
+        openApp()
+        await receive(running: ["one"], asking: "one")
+        let tile = try #require(tiles.first)
+        #expect(await eventually { shown(tile)?.answerable == "approval" })
+        #expect(shown(tile)?.what == "npm ci")
+        #expect(shown(tile)?.why == "To test.")
+        await LiveActivities.shared.endAll(on: host)
+    }
+
+    /// Every new connection starts without requests, and DSH sends the open ones again a moment later.
+    @Test func theButtonsStayWhileTheAppReconnects() async throws {
+        openApp()
+        await receive(running: ["one"], events: [["type": "ready", "clientId": "1"], request(from: "one")])
+        let tile = try #require(tiles.first)
+        #expect(await eventually { shown(tile)?.answerable == "approval" })
+
+        session.stop()
+        LiveActivities.shared.setActive(true, sessions: [session])
+        await receive(running: ["one"])
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(shown(tile)?.answerable == "approval")
+        #expect(shown(tile)?.what == "npm ci")
+
+        // Answered somewhere else in the meantime: DSH does not send it again.
+        await receive(running: ["one"], events: [["type": "ready", "clientId": "2"]])
+        #expect(await eventually { shown(tile)?.status == .working })
+        #expect(shown(tile)?.what == nil)
+        await LiveActivities.shared.endAll(on: host)
+    }
+
+    @Test func anotherChatDoesNotTakeTheTileFromOneThatWaits() async throws {
+        openApp()
+        await receive(running: ["one"], asking: "one")
+        let tile = try #require(tiles.first)
+        #expect(await eventually { shown(tile)?.answerable == "approval" })
+        let begins: JSON = ["type": "emit", "event": "api-session/status", "args": ["two", true]]
+        await receive(running: ["one"], events: [begins])
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(tiles.map(\.id) == [tile.id])
+        #expect(shown(tile)?.answerable == "approval")
+        await LiveActivities.shared.endAll(on: host)
+    }
+}
+
+/// The system cuts off a tile taller than 160 points.
+@MainActor @Suite("Live Activity size") struct LiveActivitySizeTests {
+    @Test(arguments: [DynamicTypeSize.xSmall, .large, .xLarge, .xxLarge, .accessibility5])
+    func aRequestWithItsReasonFits(size: DynamicTypeSize) {
+        let long = String(repeating: "scripts/ios.sh test && ", count: 9)
+        let payload = ChatActivityPayload(title: long, status: .waiting, startedAt: 1, chat: "c", host: "h", approval: "a", tool: "bash", what: long, why: long)
+        for width in [344.0, 370, 408] {
+            let host = UIHostingController(rootView: ChatActivityTile(payload: payload).padding(14).dynamicTypeSize(size))
+            host.safeAreaRegions = []
+            let height = host.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height
+            #expect(height <= 160, "\(size) at \(width)")
+        }
     }
 }

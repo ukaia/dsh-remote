@@ -142,7 +142,7 @@ On a state change, the host posts `{address, state, event, timestamp}` to
 
 ```
 {"t": title, "s": status, "b": start time, "c": chat id, "h": host id,
- "r": approval id, "n": tool name, "d": seconds, "p": project color}
+ "r": approval id, "n": tool name, "w": what, "y": why, "d": seconds, "p": project color}
 ```
 
 `status` is `working`, `waiting`, `finished`, or `failed`. The first two use an
@@ -162,11 +162,17 @@ chat that waits for an answer comes first, then the one updated last; the innerm
 around its `cwd` gives its color. `b` is when its turn started, if the host saw that. Without
 `tints`, or with nothing else running, the activity ends with its chat.
 
-`r` and `n` are present only while `waiting` for an approval, and name the chat's oldest
+`r`, `n`, `w` and `y` are present only while `waiting` for an approval, and name the chat's oldest
 open request. `r` is the same id as in the approval alert and in the request DSH forwards,
 so Allow and Deny on the activity answer exactly that request. When it is answered and
 another is open, the host sends `waiting` again for the next one. `d` is how long the turn
-took on the host's clock, sent once it is over if the host saw it start. The command itself
-is never in the activity. Older apps ignore these fields.
+took on the host's clock, sent once it is over if the host saw it start. Older apps ignore
+these fields.
+
+`w` is what the approval is about, in one line of at most 160 characters: the command, the files,
+or else the arguments of the tool call. It is missing when the host did not see that call. `y` is
+the reason, of at most 200, starting with the wider access it asks for. Both are only ever sent
+encrypted. The request DSH forwards to the phone carries the same words in
+`dshRemoteApprovalWhat` and `dshRemoteApprovalWhy`.
 
 Tapping an activity opens `dshremote://chat?host=<host id>&chat=<chat id>`, with the chat it shows.

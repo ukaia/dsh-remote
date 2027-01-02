@@ -61,6 +61,9 @@ struct PendingRequest: Identifiable, Hashable, Sendable {
     var kind: Kind
     /// Opaque identity shared only with this plug-in's encrypted approval alert.
     var notificationID: String? = nil
+    /// What would run or change, and why, worded by the plug-in. Older ones send neither.
+    var what: String? = nil
+    var why: String? = nil
 }
 
 struct ModelGroup: Identifiable, Hashable, Sendable {
@@ -130,6 +133,8 @@ final class MacSession: Identifiable {
     private(set) var archivedIDs: Set<String> = []
     private(set) var pinnedIDs: [String] = []
     private(set) var requests: [PendingRequest] = []
+    /// False while a new connection has not been sent the open requests yet, when none are known.
+    @ObservationIgnored private(set) var hasCurrentRequests = false
     private(set) var joiners: [Joiner] = []
 
     private(set) var modelGroups: [ModelGroup] = []
@@ -182,6 +187,7 @@ final class MacSession: Identifiable {
         loop = nil
         permissionAttempt += 1
         clientID = ""
+        hasCurrentRequests = false
         requests.removeAll()
         joiners.removeAll()
         let open = connection
@@ -282,6 +288,7 @@ final class MacSession: Identifiable {
         }
         // A stopped connection must not erase requests replayed to its replacement.
         if connection === link {
+            hasCurrentRequests = false
             requests.removeAll()
             joiners.removeAll()
         }
@@ -492,6 +499,7 @@ final class MacSession: Identifiable {
         case "ready":
             clientID = frame.clientId.string ?? ""
             home = frame.host.home.string ?? ""
+            settleRequests()
         case "waterfall":
             guard let request = Self.request(frame) else { return }
             requests.removeAll { $0.id == request.id }
@@ -502,6 +510,18 @@ final class MacSession: Identifiable {
             LiveActivities.shared.refresh(in: self)
         case "emit": receive(notice: frame.event.string ?? "", frame.args.array)
         default: break
+        }
+    }
+
+    /// DSH sends the open requests right behind `ready`, without saying which is the last.
+    private func settleRequests() {
+        hasCurrentRequests = false
+        let client = clientID
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            guard client == clientID else { return }
+            hasCurrentRequests = true
+            LiveActivities.shared.refresh(in: self)
         }
     }
 
@@ -547,7 +567,8 @@ final class MacSession: Identifiable {
             let reason = request.displayReason.localized ?? request.reason.string ?? "DSH needs your permission to continue."
             return PendingRequest(id: id, chatID: chatID, callID: request.callId.string,
                                   kind: .approval(tool: request.toolName.string ?? "tool", reason: reason),
-                                  notificationID: request.dshRemoteApprovalId.string)
+                                  notificationID: request.dshRemoteApprovalId.string,
+                                  what: request.dshRemoteApprovalWhat.string, why: request.dshRemoteApprovalWhy.string ?? reason)
         case "user-questions/request":
             let questions = request.questions.array.enumerated().map { index, question in
                 PendingRequest.Question(

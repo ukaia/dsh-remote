@@ -29,7 +29,7 @@ struct ChatActivityWidget: Widget {
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.bottom) {
                     if let payload {
-                        ChatActivityTile(payload: payload)
+                        ChatActivityTile(payload: payload, reasonLines: 1)
                     } else {
                         Text("Open DSH Remote to see this chat.").font(.caption)
                     }

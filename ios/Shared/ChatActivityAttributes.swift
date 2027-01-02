@@ -38,6 +38,9 @@ struct ChatActivityPayload: Codable, Hashable, Sendable {
     /// The one request the tile's buttons answer. Questions, and older plug-ins, have none.
     var approval: String?
     var tool: String?
+    /// What would run or change, and why, as the plug-in words it.
+    var what: String?
+    var why: String?
     /// Only ever set on this device.
     var answer: ChatActivityAnswer?
     /// How long a finished turn took.
@@ -46,7 +49,7 @@ struct ChatActivityPayload: Codable, Hashable, Sendable {
     var tint: Int?
 
     enum CodingKeys: String, CodingKey {
-        case title = "t", status = "s", startedAt = "b", chat = "c", host = "h", approval = "r", tool = "n", answer = "a", seconds = "d", tint = "p"
+        case title = "t", status = "s", startedAt = "b", chat = "c", host = "h", approval = "r", tool = "n", what = "w", why = "y", answer = "a", seconds = "d", tint = "p"
     }
 
     /// Once answered, or when the answer could not be sent, the buttons are gone.
@@ -55,7 +58,7 @@ struct ChatActivityPayload: Codable, Hashable, Sendable {
     var startDate: Date { Date(timeIntervalSince1970: TimeInterval(startedAt)) }
 
     init(title: String, status: ChatActivityStatus, startedAt: Int, chat: String, host: String,
-         approval: String? = nil, tool: String? = nil, answer: ChatActivityAnswer? = nil, seconds: Int? = nil, tint: Int? = nil) {
+         approval: String? = nil, tool: String? = nil, what: String? = nil, why: String? = nil, answer: ChatActivityAnswer? = nil, seconds: Int? = nil, tint: Int? = nil) {
         self.title = String(title.prefix(120))
         self.status = status
         self.startedAt = startedAt
@@ -63,6 +66,8 @@ struct ChatActivityPayload: Codable, Hashable, Sendable {
         self.host = host
         self.approval = approval
         self.tool = tool
+        self.what = what
+        self.why = why
         self.answer = answer
         self.seconds = seconds
         self.tint = tint
@@ -78,7 +83,19 @@ struct ChatActivityPayload: Codable, Hashable, Sendable {
             next.status = .working
             next.approval = nil
             next.tool = nil
+            next.what = nil
+            next.why = nil
         }
+        return next
+    }
+
+    /// The same with what the tile asked before, unless it asks something itself.
+    func stillWaiting(as old: ChatActivityPayload, answer: ChatActivityAnswer?) -> ChatActivityPayload {
+        guard old.status == .waiting, status == .working else { return self }
+        var next = self
+        next.status = .waiting
+        (next.approval, next.tool, next.what, next.why) = (old.approval, old.tool, old.what, old.why)
+        next.answer = answer
         return next
     }
 

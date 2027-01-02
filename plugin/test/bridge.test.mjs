@@ -1591,6 +1591,35 @@ test('a waiting activity names the oldest approval exactly and moves on when it 
   assert.deepEqual(asks(), [['working', undefined]])
 })
 
+test('a waiting activity says what would run and why, as does the request the phone gets', async () => {
+  const world = activityWorld([{ sessionId: 'main-1', origin: 'agent', projections: { values: { title: 'Main chat' } } }])
+  const events = []
+  watchActivity(world.ctx, world.gateway, event => events.push(event), () => 1_800_000_000_000)
+  const call = (id, name, input) => ({ type: 'tool-call', id, name, arguments: typeof input === 'string' ? input : JSON.stringify(input) })
+  const cases = [
+    [call('1', 'bash', { command: 'npm ci\n  npm test', description: 'Run tests', sandbox_permissions: 'danger-full-access', justification: 'The tests need the network.' }),
+      'npm ci npm test', 'Full access: The tests need the network.'],
+    [call('2', 'write', { content: 'secret text', file_path: '/work/notes.md', sandbox_permissions: 'workspace-write', justification: 'You asked for notes.' }),
+      '/work/notes.md', 'Edit project: You asked for notes.'],
+    [call('3', 'apply_patch', { input: '*** Begin Patch\n*** Update File: src/a.ts\n@@\n-x\n*** Delete File: src/b.ts\n*** End Patch' }), 'src/a.ts, src/b.ts', 'DSH says why.'],
+    [call('4', 'mcp__mail__send', { to: 'me', count: 2 }), 'to: me, count: 2', 'DSH says why.'],
+    [call('5', 'bash', { command: 'x'.repeat(900), justification: 'y'.repeat(900) }), `${'x'.repeat(159)}…`, `${'y'.repeat(199)}…`],
+    [call('6', 'bash', 'not json'), undefined, 'DSH says why.'],
+  ]
+  world.emit('session/event', { id: 'main-1' }, { type: 'turn/start' })
+  world.emit('session/event', { id: 'main-1' }, { type: 'assistant/message', data: { message: { content: cases.map(([part]) => part) } } })
+  for (const [{ id, name }, what, why] of [...cases, [{ id: 'unknown', name: 'bash' }, undefined, 'DSH says why.']]) {
+    events.length = 0
+    const request = { agent: { session: { id: 'main-1' } }, toolName: name, callId: id, reason: 'audit text', displayReason: { en: 'DSH says why.' } }
+    let forwarded
+    await world.waterfall('approval/request', request, async () => { forwarded = { ...request }; return 'allowed-once' })
+    await settle()
+    const { ask } = events.find(event => event.status === 'waiting')
+    assert.deepEqual([ask.what, ask.why], [what, why], id)
+    assert.deepEqual([forwarded.dshRemoteApprovalWhat, forwarded.dshRemoteApprovalWhy], [what, why], id)
+  }
+})
+
 test('the sealed activity state carries an approval only while waiting, and the turn length once over', async () => {
   const activityStore = new BridgeStore(join(directory, 'activity-ask'))
   const key = Buffer.alloc(32, 7).toString('base64')
@@ -1598,13 +1627,13 @@ test('the sealed activity state carries an approval only while waiting, and the 
   activityStore.setActivity('phone', { chat: 'c', relay: 'https://relay.test', address: 'a', key, startedAt: 1_800_000_000 })
   const sent = []
   const post = async (_url, init) => { const body = JSON.parse(init.body); sent.push({ body, state: JSON.parse(unseal(body.state, key)) }); return new Response('{}', { status: 200 }) }
-  const ask = { approval: 'request-1', tool: 'bash' }
+  const ask = { approval: 'request-1', tool: 'bash', what: 'npm ci', why: 'To test.' }
   for (const [status, timestamp] of [['waiting', 1_800_000_010], ['working', 1_800_000_020], ['finished', 1_800_000_090]]) {
     await deliverActivity(activityStore, { chat: 'c', title: 'Chat', status, timestamp, ask, seconds: 80 }, post)
   }
   const base = { t: 'Chat', b: 1_800_000_000, c: 'c', h: activityStore.identity.hostId }
   assert.deepEqual(sent.map(item => item.state), [
-    { ...base, s: 'waiting', r: 'request-1', n: 'bash' },
+    { ...base, s: 'waiting', r: 'request-1', n: 'bash', w: 'npm ci', y: 'To test.' },
     { ...base, s: 'working' },
     { ...base, s: 'finished', d: 80 },
   ])

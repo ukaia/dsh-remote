@@ -75,6 +75,26 @@ struct ChatActivityTime: View {
     }
 }
 
+/// What an approval is about, in place of saying that there is one, which the buttons do.
+struct ChatActivityAsk: View {
+    let payload: ChatActivityPayload
+    let what: String
+
+    private var isCommand: Bool { ToolNames.symbol(payload.tool ?? "") == "terminal" }
+
+    var body: some View {
+        Group {
+            if isCommand {
+                Text(what).monospaced()
+            } else {
+                Text("\(ToolNames.title(payload.tool ?? "")): \(what)").truncationMode(.middle)
+            }
+        }
+        .lineLimit(1)
+        .accessibilityLabel(Text("\(payload.summary): \(what)"))
+    }
+}
+
 /// The time sits beside the title, so what is being asked has the whole width below.
 struct ChatActivityHeadline: View {
     let payload: ChatActivityPayload
@@ -93,8 +113,14 @@ struct ChatActivityHeadline: View {
                     Image(systemName: symbol).foregroundStyle(payload.status.color).accessibilityHidden(true)
                 }
                 // Amber and green are too faint for words on a light tile.
-                payload.summary.lineLimit(1).minimumScaleFactor(0.8)
-                    .foregroundStyle(payload.status == .waiting || payload.status == .failed ? Theme.label : Theme.secondaryLabel)
+                Group {
+                    if payload.answer == nil, payload.status == .waiting, let what = payload.what {
+                        ChatActivityAsk(payload: payload, what: what)
+                    } else {
+                        payload.summary.lineLimit(1).minimumScaleFactor(0.8)
+                    }
+                }
+                .foregroundStyle(payload.status == .waiting || payload.status == .failed ? Theme.label : Theme.secondaryLabel)
             }
             .font(.subheadline.weight(.medium))
         }
@@ -118,24 +144,31 @@ struct ChatActivityButtons: View {
             }
             .buttonStyle(.dshProminent)
         }
-        .lineLimit(1).minimumScaleFactor(0.7)
+        .controlSize(.small).lineLimit(1).minimumScaleFactor(0.7)
         // Shows that a tap was taken. Starting the app for it can take a few seconds.
         .invalidatableContent()
     }
 }
 
 /// The Lock Screen tile and the expanded island. Neither can be taller than 160 points, and the island
-/// also has to go around the camera, so it all has to fit in one row above the buttons.
+/// also has to go around the camera, so there is room for little more than one row above the buttons.
 struct ChatActivityTile: View {
     let payload: ChatActivityPayload
+    /// The island has the camera above all this, which leaves it less.
+    var reasonLines = 2
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 8) {
             HStack(spacing: 12) {
                 ChatActivityMark(color: payload.color)
                 ChatActivityHeadline(payload: payload)
             }
             .accessibilityElement(children: .combine)
+            if payload.answerable != nil, let why = payload.why {
+                Text(why).font(.footnote).foregroundStyle(Theme.secondaryLabel)
+                    .lineLimit(textSize > .large ? 1 : reasonLines).frame(maxWidth: .infinity, alignment: .leading)
+            }
             if let approval = payload.answerable { ChatActivityButtons(host: payload.host, approval: approval) }
         }
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)

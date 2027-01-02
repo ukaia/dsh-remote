@@ -154,9 +154,14 @@ final class LiveActivities {
         }
         if let existing {
             synchronize(existing, with: chat, in: session)
-        } else if begin {
+        } else if begin, !isTileWaiting {
             start(chat, in: session)
         }
+    }
+
+    /// A chat that starts to work does not take the tile from one whose question is still open.
+    private var isTileWaiting: Bool {
+        Activity<ChatActivityAttributes>.activities.contains { acceptsUpdates($0) && payload(of: $0)?.status == .waiting }
     }
 
     private func acceptsUpdates(_ activity: Activity<ChatActivityAttributes>) -> Bool {
@@ -256,7 +261,9 @@ final class LiveActivities {
             enqueue(activity) { await activity.end(nil, dismissalPolicy: .immediate) }
             return
         }
-        let next = payload(for: chat, in: session, startedAt: old.startedAt)
+        let fresh = payload(for: chat, in: session, startedAt: old.startedAt)
+        // No requests are known yet, which does not mean that this one was answered.
+        let next = session.hasCurrentRequests ? fresh : fresh.stillWaiting(as: old, answer: old.approval.flatMap { answers[$0] })
         if old != next, let key = activity.attributes.key, let state = next.sealed(with: key) {
             enqueue(activity) {
                 await activity.update(ActivityContent(state: state, staleDate: nil, relevanceScore: self.relevance(of: next.status)))
@@ -328,6 +335,8 @@ final class LiveActivities {
         )
         if let request, case .approval(let tool, _) = request.kind {
             payload.tool = tool
+            payload.what = request.what
+            payload.why = request.why
             payload.approval = request.notificationID
             payload.answer = request.notificationID.flatMap { answers[$0] }
         }
